@@ -1,0 +1,8 @@
+id: derelict_probe_01
+category: Derelict Probes
+title: Telemetry Probe HELIOS-7 // Solar Burst Dump
+bonusType: credit_reward_pct
+bonusValue: 2
+---
+[TELEMETRY DUMP: CORRUPTED SECTOR 0x9F // PACKET LOSS 61%]
+...corrupted sensor telemetry measuring violent solar radiation bursts at 8.4x baseline. Primary optics fused—secondary assay cache survived beneath lead shielding. Decrypted trade-lane signatures pinpoint higher-yield salvage bounties across surrounding sectors.

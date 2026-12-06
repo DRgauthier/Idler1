@@ -1,0 +1,8 @@
+id: ark_flight_log_01
+category: Ark Flight Logs
+title: Maintenance Log 044-B // Anomalous Spatial Drift
+bonusType: space_mission_duration_pct
+bonusValue: -2
+---
+[ARCHIVE TIMESTAMP: CYCLE 0812.4 // DECK 04 ASTROGATION]
+Routine maintenance log noting a 0.04% anomalous spatial drift across the starfield plane. Stellar parallax deviates from pre-departure charts, yet harmonic slipstreams along the drift vector shorten interceptor transit burns. Astrogation core patched with drift compensation curves.

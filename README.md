@@ -42,6 +42,22 @@ Runs on `http://localhost:3002` by default (override via `PORT`). Compatible wit
   - When red raiders appear, 1–3 idle escort fighters break station-keeping orbit beside the hull to intercept and strafe raiders, firing distinct cyan/green point-defense laser bolts alongside the mothership's main turrets.
   - Raiders can explode in pixel-art blasts or be chased away, after which escorts smoothly return to hull formation. When all fighters are deployed on active missions (`0 Ready`), only the mothership's automated point-defense turrets return fire.
 - **Retro Sci-Fi Audio Engine (`public/js/sound.js`)**:
-  - Lightweight Web Audio API synthesizer (`AudioContext`, zero external audio files) generating punchy pitch-drop laser bursts (mothership & escort fire), low-pass filtered noise bursts for raider explosions/dispersal, and futuristic UI clicks for mission dispatch and loot collection.
+  - Lightweight Web Audio API synthesizer (`AudioContext`, zero external audio files) generating punchy pitch-drop laser bursts (mothership & escort fire), low-pass filtered noise bursts for raider explosions/dispersal, futuristic UI clicks, and harmonic signal decryption cues.
   - Autoplay-compliant lazy initialization/resume on first user interaction and a top-right HUD audio toggle (`🔊` / `🔇`) persisted in `localStorage`.
+
+### Milestone 3 — Modular Lore Repository, Signal Decryption & System Menu
+- **File-Based Lore Repository (`data/lore/`, `lib/loreRepository.js`)**:
+  - Modular `.txt` / `.json` repository automatically scanned by the server (`id`, `category`, `title`, `flavorText`, `bonusType`, `bonusValue`).
+  - Seeded with 4 categories:
+    - `distress_beacon_01.txt` (*Distress Beacons*): `+2%` passive Material fabrication.
+    - `ark_flight_log_01.txt` (*Ark Flight Logs*): `-2%` Space Mission duration.
+    - `derelict_probe_01.txt` (*Derelict Probes*): `+2%` Credit reward yields.
+    - `precursor_signal_01.txt` (*Precursor Signals*): `+1` AI Core Fragment.
+- **Distance Milestones & Signal Decryption (`lib/gameEngine.js`, `server.js`)**:
+  - Distance traveled via missions and passive cruise counts toward recurring **500 LY** signal decryption thresholds.
+  - Crossing a threshold decrypts the next undiscovered signal, opens a retro **SIGNAL DECRYPTED** popup modal with category, title, flavor text, and applied bonus, and persists unlocked IDs and stacked active bonuses in `data/saves/<sanitized_email>.json` (schema `v3`).
+- **System Menu Drawer (`⚙️ MENU`)**:
+  - Persistent top-HUD button opening a responsive retro modal with three views: **Field Manual / Wiki** (economy, squadrons, risk %, offline catch-up), **Lore Archive** (grouped decrypted signals & active buff readout), and **Return to Hub** (`https://rgfamily.app`).
+  - Safe-area aware layout (`viewport-fit=cover`, 44px+ touch targets) across iPhone, iPad, and desktop viewports.
+
 

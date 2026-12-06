@@ -1,0 +1,8 @@
+id: distress_beacon_01
+category: Distress Beacons
+title: Convoy Freighter VESTA-4 // Automated SOS
+bonusType: passive_mat_pct
+bonusValue: 2
+---
+[CARRIER LOCK: 412.8 MHz // INTEGRITY 26%]
+...fragmented automated SOS looping from abandoned convoy freighter VESTA-4. Main propulsion sheared during corridor transit; crew pods jettisoned 1,400 cycles ago. Automated smelter holds remain sealed with refined hull alloys. Recovered fabrication schematics uploaded to ARK-09 alloy printers.

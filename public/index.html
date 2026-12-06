@@ -46,6 +46,15 @@
             <div id="homeland-bar-fill" class="homeland-bar-fill" style="width: 0%"></div>
           </div>
           <span id="homeland-distance" class="homeland-distance">12,400 LY</span>
+          <button
+            id="btn-signal-status"
+            class="signal-pill"
+            type="button"
+            title="Distance decryption progress toward next deep-space signal — Click to open Lore Archive"
+          >
+            <span class="signal-dot" aria-hidden="true"></span>
+            <span id="signal-progress-text">SIG 0/500 LY</span>
+          </button>
         </div>
       </div>
 
@@ -97,6 +106,17 @@
             title="Collapse or Expand Command Console"
           >
             HUD
+          </button>
+          <button
+            id="btn-toggle-menu"
+            class="icon-btn menu-toggle-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="system-menu-modal"
+            title="Open System Menu (Field Manual, Lore Archive &amp; Return to Hub)"
+          >
+            <span aria-hidden="true">⚙️</span>
+            <span>MENU</span>
           </button>
         </div>
       </div>
@@ -182,6 +202,7 @@
           <button id="dev-toggle-autocycle" class="dev-btn" type="button">Auto-Cycle: ON</button>
           <button id="dev-grant-res" class="dev-btn accent-amber" type="button">+1K Res / +6 CORE</button>
           <button id="dev-sim-offline" class="dev-btn accent-cyan" type="button">Sim +15m Offline</button>
+          <button id="dev-sim-distance" class="dev-btn accent-emerald" type="button">Sim +500 LY (Signal)</button>
           <button id="dev-reset-save" class="dev-btn danger-btn" type="button">Reset Save</button>
         </div>
       </div>
@@ -255,6 +276,119 @@
         <span class="tab-label">Log</span>
       </button>
     </nav>
+
+    <!-- System Menu Modal (Field Manual / Lore Archive / Return to Hub) -->
+    <div
+      id="system-menu-modal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="system-menu-title"
+    >
+      <div class="retro-modal system-menu-dialog">
+        <div class="retro-modal-header">
+          <div class="retro-header-titles">
+            <span class="retro-kicker">ARK-09 // AUXILIARY TERMINAL</span>
+            <h2 id="system-menu-title" class="retro-modal-title">System Menu</h2>
+          </div>
+          <button
+            id="btn-close-menu"
+            class="btn-ghost mini-close-btn"
+            type="button"
+            aria-label="Close System Menu"
+          >
+            ✕
+          </button>
+        </div>
+
+        <nav class="menu-tabs" role="tablist" aria-label="System Menu Views">
+          <button
+            class="menu-tab-btn active"
+            role="tab"
+            type="button"
+            data-menu-view="manual"
+            aria-selected="true"
+          >
+            <span>Field Manual</span>
+          </button>
+          <button
+            class="menu-tab-btn"
+            role="tab"
+            type="button"
+            data-menu-view="lore"
+            aria-selected="false"
+          >
+            <span>Lore Archive</span>
+            <span id="badge-menu-lore-count" class="menu-count-pill">0/4</span>
+          </button>
+          <button
+            class="menu-tab-btn"
+            role="tab"
+            type="button"
+            data-menu-view="hub"
+            aria-selected="false"
+          >
+            <span>Return to Hub</span>
+          </button>
+        </nav>
+
+        <div class="retro-modal-body" id="system-menu-body">
+          <section id="menu-view-manual" class="menu-view active" role="tabpanel"></section>
+          <section id="menu-view-lore" class="menu-view" role="tabpanel"></section>
+          <section id="menu-view-hub" class="menu-view" role="tabpanel"></section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Retro "SIGNAL DECRYPTED" Lore Discovery Modal -->
+    <div
+      id="lore-modal"
+      class="modal-backdrop modal-backdrop-top hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lore-modal-title"
+    >
+      <div class="retro-modal lore-signal-dialog">
+        <div class="signal-scanline" aria-hidden="true"></div>
+        <div class="retro-modal-header signal-header">
+          <div class="retro-header-titles">
+            <span class="signal-kicker">
+              <span class="signal-live-dot" aria-hidden="true"></span>
+              SIGNAL DECRYPTED
+            </span>
+            <span id="lore-modal-milestone" class="signal-submeta">500 LY THRESHOLD</span>
+          </div>
+          <span id="lore-modal-queue-pill" class="signal-queue-pill hidden">1 / 1</span>
+        </div>
+
+        <div class="lore-signal-body">
+          <div class="lore-meta-bar">
+            <span id="lore-modal-category" class="lore-cat-badge">Distress Beacons</span>
+            <span id="lore-modal-id" class="lore-id-tag">ID: distress_beacon_01</span>
+          </div>
+
+          <h2 id="lore-modal-title" class="lore-signal-title">Signal Title</h2>
+
+          <div class="lore-terminal-box">
+            <p id="lore-modal-flavor" class="lore-terminal-text"></p>
+          </div>
+
+          <div class="lore-bonus-banner">
+            <span class="lore-bonus-kicker">PERMANENT TELEMETRY BUFF APPLIED</span>
+            <strong id="lore-modal-bonus" class="lore-bonus-value">+2% Passive Material Fabrication</strong>
+          </div>
+        </div>
+
+        <div class="lore-signal-footer">
+          <button id="btn-lore-open-archive" class="btn-secondary" type="button">
+            Open Lore Archive
+          </button>
+          <button id="btn-lore-ack" class="btn-primary" type="button">
+            Archive Signal
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="/js/sound.js"></script>

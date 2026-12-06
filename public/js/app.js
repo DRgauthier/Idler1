@@ -30,12 +30,20 @@
     player: null,
     state: null,
     catalog: null,
+    loreCatalog: null,
     serverOffsetMs: 0,
     activeTab: 'missions',
     missionFilter: 'all',
     hangarFilter: 'all',
     drawerOpen: true,
     devOpen: false,
+    menuOpen: false,
+    activeMenuView: 'manual',
+    loreCategoryFilter: 'all',
+    loreModalQueue: [],
+    activeLoreModal: null,
+    loreModalBatchTotal: 0,
+    loreModalBatchIndex: 0,
     syncInFlight: false,
     actionInFlight: false,
     lastSyncAt: 0,
@@ -49,6 +57,8 @@
     sectorPill: document.getElementById('sector-pill'),
     homelandBarFill: document.getElementById('homeland-bar-fill'),
     homelandDistance: document.getElementById('homeland-distance'),
+    btnSignalStatus: document.getElementById('btn-signal-status'),
+    signalProgressText: document.getElementById('signal-progress-text'),
     resMaterials: document.getElementById('res-materials'),
     rateMaterials: document.getElementById('rate-materials'),
     resCredits: document.getElementById('res-credits'),
@@ -61,6 +71,7 @@
     btnCloseDev: document.getElementById('btn-close-dev'),
     devPanel: document.getElementById('dev-panel'),
     btnToggleDesktopHud: document.getElementById('btn-toggle-desktop-hud'),
+    btnToggleMenu: document.getElementById('btn-toggle-menu'),
     btnCollapseDrawer: document.getElementById('btn-collapse-drawer'),
 
     welcomeBanner: document.getElementById('welcome-banner'),
@@ -81,6 +92,24 @@
     badgeMissionsMob: document.getElementById('badge-missions-mob'),
     badgeHangarMob: document.getElementById('badge-hangar-mob'),
 
+    systemMenuModal: document.getElementById('system-menu-modal'),
+    btnCloseMenu: document.getElementById('btn-close-menu'),
+    badgeMenuLoreCount: document.getElementById('badge-menu-lore-count'),
+    menuViewManual: document.getElementById('menu-view-manual'),
+    menuViewLore: document.getElementById('menu-view-lore'),
+    menuViewHub: document.getElementById('menu-view-hub'),
+
+    loreModal: document.getElementById('lore-modal'),
+    loreModalMilestone: document.getElementById('lore-modal-milestone'),
+    loreModalQueuePill: document.getElementById('lore-modal-queue-pill'),
+    loreModalCategory: document.getElementById('lore-modal-category'),
+    loreModalId: document.getElementById('lore-modal-id'),
+    loreModalTitle: document.getElementById('lore-modal-title'),
+    loreModalFlavor: document.getElementById('lore-modal-flavor'),
+    loreModalBonus: document.getElementById('lore-modal-bonus'),
+    btnLoreOpenArchive: document.getElementById('btn-lore-open-archive'),
+    btnLoreAck: document.getElementById('btn-lore-ack'),
+
     toastContainer: document.getElementById('toast-container'),
 
     devTierPresets: document.getElementById('dev-tier-presets'),
@@ -96,6 +125,7 @@
     devToggleAutoCycle: document.getElementById('dev-toggle-autocycle'),
     devGrantRes: document.getElementById('dev-grant-res'),
     devSimOffline: document.getElementById('dev-sim-offline'),
+    devSimDistance: document.getElementById('dev-sim-distance'),
     devResetSave: document.getElementById('dev-reset-save'),
   };
 
@@ -155,10 +185,12 @@
 
   function getPassiveRates(state) {
     const forgeYieldMult = 1 + ((state.tech?.coreFabricationTech || 1) - 1) * 0.2;
+    const loreMatMult = 1 + (Number(state.lore?.activeBonuses?.passiveMatPct) || 0) / 100;
     const matPerSec =
-      0.2 +
-      (state.fleet?.droneFabricator || 0) * 0.8 * forgeYieldMult +
-      (state.mothership.armorTier - 1) * 0.3;
+      (0.2 +
+        (state.fleet?.droneFabricator || 0) * 0.8 * forgeYieldMult +
+        (state.mothership.armorTier - 1) * 0.3) *
+      loreMatMult;
     const crdPerSec = 0.15 + (state.mothership.sensorTier - 1) * 0.25;
     const lyPerHour = 20 * state.mothership.engineTier;
     return { matPerSec, crdPerSec, lyPerHour };
@@ -230,12 +262,20 @@
 
   function computeMissionPreview(state, mDef) {
     const engineReduction = Math.max(0.55, 1 - (state.mothership.engineTier - 1) * 0.1);
-    const durationMs = Math.max(10000, Math.round(mDef.durationMs * engineReduction));
+    const loreSpaceDurationMult =
+      mDef.category === 'space'
+        ? Math.max(0.5, 1 + (Number(state.lore?.activeBonuses?.spaceMissionDurationPct) || 0) / 100)
+        : 1;
+    const durationMs = Math.max(
+      10000,
+      Math.round(mDef.durationMs * engineReduction * loreSpaceDurationMult)
+    );
 
     const sensorMult = 1 + (state.mothership.sensorTier - 1) * 0.18;
     const techTier =
       mDef.category === 'space' ? state.tech?.fighterTech || 1 : state.tech?.walkerTech || 1;
     const categoryMult = 1 + (techTier - 1) * 0.2;
+    const loreCreditMult = 1 + (Number(state.lore?.activeBonuses?.creditRewardPct) || 0) / 100;
 
     const successBonus =
       (state.mothership.armorTier - 1) * 0.03 +
@@ -250,7 +290,9 @@
       durationMs,
       successPct: Math.round(successChance * 100),
       materials: Math.round((mDef.baseRewards.materials || 0) * sensorMult * categoryMult),
-      credits: Math.round((mDef.baseRewards.credits || 0) * sensorMult * categoryMult),
+      credits: Math.round(
+        (mDef.baseRewards.credits || 0) * sensorMult * categoryMult * loreCreditMult
+      ),
       aiCores: baseCores + coreBonus,
       distanceLy: Math.round(
         (mDef.baseRewards.distanceLy || 0) * (1 + (state.mothership.sensorTier - 1) * 0.1)
@@ -291,6 +333,10 @@
       sound?.playCollect();
       showToast(`Fabricated ${recap.totalFabricated} autonomous unit(s).`);
     }
+
+    if (Array.isArray(recap.unlockedLore) && recap.unlockedLore.length > 0) {
+      enqueueUnlockedLore(recap.unlockedLore);
+    }
   }
 
   function updateAudioButton() {
@@ -318,6 +364,7 @@
       appState.player = data.player;
       appState.state = data.state;
       appState.catalog = data.catalog;
+      appState.loreCatalog = data.catalog?.lore || null;
       appState.serverOffsetMs = data.serverTime - Date.now();
       appState.lastSyncAt = Date.now();
 
@@ -338,6 +385,14 @@
           );
         }
       }
+
+      const newlyDecrypted =
+        Array.isArray(data.unlockedLore) && data.unlockedLore.length > 0
+          ? data.unlockedLore
+          : data.offlineRecap?.unlockedLore || [];
+      if (newlyDecrypted.length > 0) {
+        enqueueUnlockedLore(newlyDecrypted);
+      }
     } catch (err) {
       el.playerIdentity.textContent = 'auth error';
       showToast(`Connection failed: ${err.message}`, true);
@@ -357,6 +412,9 @@
       const data = await res.json();
       if (data.serverTime) {
         appState.serverOffsetMs = data.serverTime - Date.now();
+      }
+      if (data.loreCatalog) {
+        appState.loreCatalog = data.loreCatalog;
       }
       if (data.state) {
         appState.state = data.state;
@@ -388,6 +446,9 @@
             );
           }
         }
+        if (Array.isArray(data.offlineRecap.unlockedLore) && data.offlineRecap.unlockedLore.length > 0) {
+          enqueueUnlockedLore(data.offlineRecap.unlockedLore);
+        }
       }
       return data;
     } catch (err) {
@@ -412,6 +473,9 @@
       const data = await res.json();
       if (res.ok && data.ok && data.state) {
         appState.serverOffsetMs = data.serverTime - Date.now();
+        if (data.loreCatalog) {
+          appState.loreCatalog = data.loreCatalog;
+        }
         appState.state = data.state;
         appState.lastSyncAt = Date.now();
         syncRendererFromState(false);
@@ -461,6 +525,11 @@
     if (recap.totalFabricated > 0) {
       pills.push(
         `<span class="recap-pill"><strong>${recap.totalFabricated}</strong> Unit(s) Built</span>`
+      );
+    }
+    if (recap.unlockedLore?.length > 0) {
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-core">${recap.unlockedLore.length}</strong> Signal(s) Decrypted</span>`
       );
     }
     if (pills.length === 0) {
@@ -573,6 +642,413 @@
   }
 
   // =========================================================
+  // Milestone 3: Signal Decryption Modal & System Menu Drawer
+  // =========================================================
+  function getLoreCategoryClass(category) {
+    const lower = String(category || '').toLowerCase();
+    if (lower.includes('distress')) return 'cat-distress';
+    if (lower.includes('ark') || lower.includes('flight')) return 'cat-ark';
+    if (lower.includes('probe') || lower.includes('derelict')) return 'cat-probe';
+    if (lower.includes('precursor')) return 'cat-precursor';
+    return '';
+  }
+
+  function getSignalDecryptionProgress(state, liveDistanceLy) {
+    const lore = state?.lore || {};
+    const catalog = appState.loreCatalog || appState.catalog?.lore || {
+      milestoneIntervalLy: 500,
+      totalCount: 0,
+      unlockedCount: 0,
+      categories: [],
+      entries: [],
+    };
+    const interval = Math.max(50, Number(lore.milestoneIntervalLy) || catalog.milestoneIntervalLy || 500);
+    const unlockedCount = Number(catalog.unlockedCount) || (lore.unlockedIds || []).length;
+    const totalCount = Number(catalog.totalCount) || unlockedCount;
+    const allUnlocked = totalCount > 0 && unlockedCount >= totalCount;
+    const claimed = Number(lore.milestonesClaimed) || 0;
+    const currentFloorLy = claimed * interval;
+    const progressInInterval = allUnlocked
+      ? interval
+      : Math.max(0, Math.min(interval, liveDistanceLy - currentFloorLy));
+    const nextThresholdLy = (claimed + 1) * interval;
+    const pct = allUnlocked ? 100 : Math.min(100, (progressInInterval / interval) * 100);
+
+    return {
+      interval,
+      unlockedCount,
+      totalCount,
+      allUnlocked,
+      progressInInterval,
+      nextThresholdLy,
+      pct,
+    };
+  }
+
+  function enqueueUnlockedLore(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+
+    const existingIds = new Set(appState.loreModalQueue.map((item) => item.id));
+    if (appState.activeLoreModal?.id) {
+      existingIds.add(appState.activeLoreModal.id);
+    }
+
+    let added = 0;
+    for (const entry of entries) {
+      if (!entry || !entry.id || existingIds.has(entry.id)) continue;
+      existingIds.add(entry.id);
+      appState.loreModalQueue.push(entry);
+      added += 1;
+    }
+
+    if (added === 0) return;
+
+    if (!appState.activeLoreModal) {
+      appState.loreModalBatchTotal = appState.loreModalQueue.length;
+      appState.loreModalBatchIndex = 0;
+      showNextLoreModal();
+    } else {
+      appState.loreModalBatchTotal += added;
+      updateLoreModalQueueUi();
+    }
+  }
+
+  function updateLoreModalQueueUi() {
+    if (!el.loreModalQueuePill || !el.btnLoreAck) return;
+    if (appState.loreModalBatchTotal > 1) {
+      el.loreModalQueuePill.textContent = `${appState.loreModalBatchIndex} / ${appState.loreModalBatchTotal}`;
+      el.loreModalQueuePill.classList.remove('hidden');
+    } else {
+      el.loreModalQueuePill.classList.add('hidden');
+    }
+    el.btnLoreAck.textContent =
+      appState.loreModalQueue.length > 0 ? 'Next Signal ▸' : 'Archive Signal';
+  }
+
+  function showNextLoreModal() {
+    if (appState.loreModalQueue.length === 0) {
+      appState.activeLoreModal = null;
+      appState.loreModalBatchTotal = 0;
+      appState.loreModalBatchIndex = 0;
+      el.loreModal?.classList.add('hidden');
+      return;
+    }
+
+    const entry = appState.loreModalQueue.shift();
+    appState.activeLoreModal = entry;
+    appState.loreModalBatchIndex += 1;
+
+    const milestoneLy = Number(entry.milestoneLy) || 500;
+    el.loreModalMilestone.textContent = `${milestoneLy.toLocaleString('en-US')} LY THRESHOLD`;
+    el.loreModalCategory.textContent = entry.category || 'Deep-Space Signal';
+    el.loreModalCategory.className = `lore-cat-badge ${getLoreCategoryClass(entry.category)}`;
+    el.loreModalId.textContent = `ID: ${entry.id}`;
+    el.loreModalTitle.textContent = entry.title || 'Decrypted Transmission';
+    el.loreModalFlavor.textContent = entry.flavorText || '';
+    el.loreModalBonus.textContent = entry.bonusLabel || 'Telemetry Updated';
+
+    updateLoreModalQueueUi();
+    el.loreModal.classList.remove('hidden');
+    renderer.triggerScanPing();
+    sound?.playSignalDecrypted();
+  }
+
+  function closeLoreModal(openArchiveAfter = false) {
+    if (openArchiveAfter) {
+      appState.loreModalQueue = [];
+      appState.activeLoreModal = null;
+      appState.loreModalBatchTotal = 0;
+      appState.loreModalBatchIndex = 0;
+      el.loreModal.classList.add('hidden');
+      toggleSystemMenu(true, 'lore');
+      return;
+    }
+
+    if (appState.loreModalQueue.length > 0) {
+      showNextLoreModal();
+    } else {
+      appState.activeLoreModal = null;
+      appState.loreModalBatchTotal = 0;
+      appState.loreModalBatchIndex = 0;
+      el.loreModal.classList.add('hidden');
+    }
+  }
+
+  function toggleSystemMenu(forceState, targetView = null) {
+    const nextOpen = typeof forceState === 'boolean' ? forceState : !appState.menuOpen;
+    appState.menuOpen = nextOpen;
+
+    if (nextOpen && targetView) {
+      appState.activeMenuView = targetView;
+    }
+
+    el.systemMenuModal.classList.toggle('hidden', !appState.menuOpen);
+    el.btnToggleMenu.classList.toggle('active', appState.menuOpen);
+    el.btnToggleMenu.setAttribute('aria-expanded', String(appState.menuOpen));
+
+    if (appState.menuOpen) {
+      setMenuView(appState.activeMenuView);
+    }
+  }
+
+  function setMenuView(viewId) {
+    if (!['manual', 'lore', 'hub'].includes(viewId)) return;
+    appState.activeMenuView = viewId;
+
+    document.querySelectorAll('.menu-tab-btn').forEach((btn) => {
+      const active = btn.dataset.menuView === viewId;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    document.querySelectorAll('.menu-view').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === `menu-view-${viewId}`);
+    });
+
+    renderSystemMenuViews();
+  }
+
+  function renderSystemMenuViews() {
+    const s = appState.state;
+    const loreCatalog = appState.loreCatalog || appState.catalog?.lore;
+    if (el.badgeMenuLoreCount && loreCatalog) {
+      el.badgeMenuLoreCount.textContent = `${loreCatalog.unlockedCount}/${loreCatalog.totalCount}`;
+    }
+
+    renderFieldManual(s);
+    renderLoreArchive(s, loreCatalog);
+    renderHubView(s, loreCatalog);
+  }
+
+  function renderFieldManual(state) {
+    if (!el.menuViewManual) return;
+    const interval = state?.lore?.milestoneIntervalLy || 500;
+    const maxSlots = state ? getMaxActiveMissions(state) : 2;
+    const cap = state ? getFleetCapacity(state) : 12;
+
+    el.menuViewManual.innerHTML = `
+      <div class="manual-intro">
+        <strong>ARK-09 // NOMAD Operations Field Manual</strong> — Quick-reference guide to autonomous fleet economy, squadron roles, mission risk profiles, offline catch-up, and signal decryption.
+      </div>
+
+      <div class="manual-grid">
+        <article class="manual-card">
+          <div class="manual-card-head">
+            <h3 class="manual-card-title">Economy &amp; Resources</h3>
+            <span class="card-tag space">MAT · CRD · CORE</span>
+          </div>
+          <ul class="manual-list">
+            <li><strong class="meta-highlight-mat">Materials (MAT):</strong> Primary fabrication alloy. Passively harvested by <strong>Drone Fabricators</strong> (+0.8 MAT/s base, scaled by AI Core Auto-Forge &amp; Lore buffs), Hull Armor tiers, and Space Operations.</li>
+            <li><strong class="meta-highlight-crd">Credits (CRD):</strong> Galactic settlement currency earned via Sensor Array trickle (+0.15/s base) and all Mission payouts (boosted by Derelict Probe signals). Spent on Hull Refits &amp; Firmware.</li>
+            <li><strong class="meta-highlight-core">AI Core Fragments (CORE):</strong> Rare neural shards extracted from <strong>Ground &amp; Station Infiltrations</strong> and Precursor Signal decryptions. Required for Tier 3–4 Hull Refits and Fleet Firmware.</li>
+          </ul>
+        </article>
+
+        <article class="manual-card">
+          <div class="manual-card-head">
+            <h3 class="manual-card-title">Squadron Types</h3>
+            <span class="card-tag ground">Cap: ${cap} Units</span>
+          </div>
+          <ul class="manual-list">
+            <li><strong>Fighter Squadrons</strong> (<em>Recon Drone, Light Fighter, Heavy Bomber</em>): Dispatched on <strong>Space Operations</strong> for MAT, CRD &amp; LY. Idle ready fighters also scramble as live escort defenders during raider skirmishes.</li>
+            <li><strong>Ground Walkers</strong> (<em>Scout Unit, Heavy Walker, Infiltration Drone</em>): Deployed on <strong>Ground &amp; Station Infiltrations</strong> to secure CRD &amp; rare AI Core Fragments.</li>
+            <li><strong>Drone Fabricators:</strong> Remain aboard ARK-09 to passively print Materials. Upgrade <strong>Hangar Bays</strong> (+8 cap/tier) to expand capacity and unlock T2 Heavy Bombers &amp; Infiltration Drones.</li>
+          </ul>
+        </article>
+
+        <article class="manual-card">
+          <div class="manual-card-head">
+            <h3 class="manual-card-title">Mission Risk % &amp; Outcomes</h3>
+            <span class="card-tag">Slots: ${maxSlots}</span>
+          </div>
+          <ul class="manual-list">
+            <li><strong>Success Rate (50%–98%):</strong> Base rate by Risk Tier (<em>Low → High</em>), improved by <strong>Hull Armor</strong> (+3%/tier), <strong>Forward Sensors</strong> (+2%/tier), and <strong>Squadron Firmware</strong> (+2.5%/MK).</li>
+            <li><strong>Optimal Extraction:</strong> Full 100% reward payout and LY progress.</li>
+            <li><strong>Critical Haul:</strong> Precision roll yields <strong>125% MAT/CRD</strong>, <strong>+1 CORE</strong> (on core ops), and <strong>115% LY</strong>.</li>
+            <li><strong>Contested Recall:</strong> Heavy resistance returns <strong>60% salvage</strong> (50% CORE) with <strong>zero permanent unit loss</strong>.</li>
+          </ul>
+        </article>
+
+        <article class="manual-card">
+          <div class="manual-card-head">
+            <h3 class="manual-card-title">Offline Catch-Up &amp; Signals</h3>
+            <span class="card-tag maxed">7-Day Cap</span>
+          </div>
+          <ul class="manual-list">
+            <li><strong>Server-Authoritative Catch-Up:</strong> Every save stores <code>lastUpdatedAt</code>. On return, elapsed time (capped at <strong>7 days</strong>) simulates passive MAT/CRD, cruise distance, sequential fabrication, and chronological mission resolutions.</li>
+            <li><strong>Signal Decryption:</strong> Distance traveled via passive cruise (<code>20 LY/hr × Engine Tier</code>) and missions decrypts a new Lore Signal every <strong>${interval} LY</strong>, permanently stacking passive stat buffs onto your save.</li>
+          </ul>
+          <div class="manual-formula">
+            Offline LY = (Engine Tier × 20 LY/hr) × Hours + Completed Mission LY<br />
+            Decryption Trigger = Every ${interval} LY Traveled
+          </div>
+        </article>
+      </div>
+    `;
+  }
+
+  function renderLoreArchive(state, loreCatalog) {
+    if (!el.menuViewLore) return;
+    if (!state || !loreCatalog) {
+      el.menuViewLore.innerHTML = `<div class="empty-state">Synchronizing deep-space signal archive...</div>`;
+      return;
+    }
+
+    const live = getLiveEstimate(state);
+    const sig = getSignalDecryptionProgress(state, live.distanceTraveledLy);
+    const bonuses = state.lore?.activeBonuses || {};
+
+    const passiveMatPct = Number(bonuses.passiveMatPct) || 0;
+    const spaceDurPct = Number(bonuses.spaceMissionDurationPct) || 0;
+    const creditPct = Number(bonuses.creditRewardPct) || 0;
+    const coresGranted = Number(bonuses.aiCoreFragmentsGranted) || 0;
+
+    const categories = loreCatalog.categories || [];
+    const entries = loreCatalog.entries || [];
+
+    let html = `
+      <div class="lore-summary-panel">
+        <div class="lore-summary-top">
+          <span>Decrypted Signals: <strong>${sig.unlockedCount} / ${sig.totalCount}</strong></span>
+          <span>${
+            sig.allUnlocked
+              ? '<strong>ALL REPOSITORY SIGNALS DECRYPTED</strong>'
+              : `Next Signal (${sig.nextThresholdLy.toLocaleString('en-US')} LY): <strong>${Math.floor(sig.progressInInterval)} / ${sig.interval} LY</strong>`
+          }</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill emerald" style="width: ${sig.pct.toFixed(1)}%"></div>
+        </div>
+        <div class="lore-buff-strip">
+          <span class="lore-buff-chip ${passiveMatPct > 0 ? 'active' : ''}">+${passiveMatPct}% Passive MAT</span>
+          <span class="lore-buff-chip ${spaceDurPct < 0 ? 'active' : ''}">${spaceDurPct}% Space Op Time</span>
+          <span class="lore-buff-chip ${creditPct > 0 ? 'active' : ''}">+${creditPct}% Credit Yields</span>
+          <span class="lore-buff-chip ${coresGranted > 0 ? 'active' : ''}">+${coresGranted} AI Core Recovered</span>
+        </div>
+      </div>
+
+      <div class="filter-bar" role="group" aria-label="Lore Category Filter">
+        <button class="filter-pill ${appState.loreCategoryFilter === 'all' ? 'active' : ''}" type="button" data-lore-filter="all">
+          All (${sig.unlockedCount}/${sig.totalCount})
+        </button>
+    `;
+
+    for (const cat of categories) {
+      const inCat = entries.filter((e) => e.category === cat);
+      const unlockedInCat = inCat.filter((e) => !e.locked).length;
+      html += `
+        <button class="filter-pill ${appState.loreCategoryFilter === cat ? 'active' : ''}" type="button" data-lore-filter="${escapeHtml(cat)}">
+          ${escapeHtml(cat)} (${unlockedInCat}/${inCat.length})
+        </button>
+      `;
+    }
+    html += `</div>`;
+
+    const visibleCategories =
+      appState.loreCategoryFilter === 'all'
+        ? categories
+        : categories.filter((c) => c === appState.loreCategoryFilter);
+
+    if (visibleCategories.length === 0) {
+      html += `<div class="empty-state">No signal transmissions found in this archive filter.</div>`;
+    } else {
+      for (const cat of visibleCategories) {
+        const catEntries = entries.filter((e) => e.category === cat);
+        const unlockedInCat = catEntries.filter((e) => !e.locked).length;
+        const catClass = getLoreCategoryClass(cat);
+
+        html += `
+          <div class="lore-cat-section">
+            <div class="lore-cat-heading">
+              <span class="lore-cat-badge ${catClass}">${escapeHtml(cat)}</span>
+              <span>${unlockedInCat} / ${catEntries.length} Decrypted</span>
+            </div>
+        `;
+
+        for (const item of catEntries) {
+          if (item.locked) {
+            html += `
+              <article class="lore-entry-card locked">
+                <div class="lore-entry-header">
+                  <h4 class="lore-entry-title">[ENCRYPTED CARRIER SIGNAL]</h4>
+                  <span class="card-tag">LOCKED</span>
+                </div>
+                <p class="lore-locked-text">Travel additional light-years toward ORIGIN-PRIME (every ${sig.interval} LY) to decrypt this deep-space transmission.</p>
+              </article>
+            `;
+          } else {
+            const milestoneLabel = item.milestoneLy
+              ? `Decrypted at ${Number(item.milestoneLy).toLocaleString('en-US')} LY`
+              : 'Decrypted';
+            html += `
+              <article class="lore-entry-card">
+                <div class="lore-entry-header">
+                  <h4 class="lore-entry-title">${escapeHtml(item.title)}</h4>
+                  <span class="card-tag maxed">DECRYPTED</span>
+                </div>
+                <p class="lore-entry-text">${escapeHtml(item.flavorText)}</p>
+                <div class="lore-entry-footer">
+                  <span class="lore-entry-bonus">${escapeHtml(item.bonusLabel || '')}</span>
+                  <span class="lore-entry-meta">${escapeHtml(milestoneLabel)} · ${escapeHtml(item.id)}</span>
+                </div>
+              </article>
+            `;
+          }
+        }
+
+        html += `</div>`;
+      }
+    }
+
+    el.menuViewLore.innerHTML = html;
+  }
+
+  function renderHubView(state, loreCatalog) {
+    if (!el.menuViewHub) return;
+    const email = appState.player?.email || state?.playerEmail || 'authenticated pilot';
+    const live = state ? getLiveEstimate(state) : null;
+    const remainingLy =
+      state && live
+        ? Math.ceil(Math.max(0, state.mothership.distanceTotalLy - live.distanceTraveledLy))
+        : 12400;
+    const unlocked = loreCatalog?.unlockedCount ?? (state?.lore?.unlockedIds?.length || 0);
+    const total = loreCatalog?.totalCount ?? 4;
+
+    el.menuViewHub.innerHTML = `
+      <div class="hub-card">
+        <div>
+          <span class="retro-kicker">RG FAMILY HUB // NAVIGATION LINK</span>
+          <h3 class="hub-title">Return to RG Family Hub</h3>
+        </div>
+        <p class="hub-desc">
+          Your fleet progress is automatically committed to disk on the server. Passive Material harvesting, cruise transit toward <strong>ORIGIN-PRIME</strong>, fabrication queues, and active squadrons will continue running autonomously while you are away.
+        </p>
+
+        <div class="hub-meta-grid">
+          <div class="stat-tile">
+            <span class="stat-tile-label">Authenticated Profile</span>
+            <span class="stat-tile-value" style="font-size: 0.78rem; word-break: break-all;">${escapeHtml(email)}</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile-label">Journey &amp; Signals</span>
+            <span class="stat-tile-value" style="font-size: 0.84rem;">${remainingLy.toLocaleString('en-US')} LY left · ${unlocked}/${total} Lore</span>
+          </div>
+        </div>
+
+        <a
+          id="btn-return-hub"
+          class="hub-return-btn"
+          href="https://rgfamily.app"
+          rel="noopener noreferrer"
+        >
+          <span>← Return to RG Family Hub</span>
+        </a>
+        <span class="hub-url-note">Destination: https://rgfamily.app</span>
+      </div>
+    `;
+  }
+
+  // =========================================================
   // HUD Rendering
   // =========================================================
   function renderAll() {
@@ -584,6 +1060,14 @@
     renderUpgradesPanel();
     renderLogPanel();
     renderDevPanelState();
+    if (appState.menuOpen) {
+      renderSystemMenuViews();
+    } else if (el.badgeMenuLoreCount) {
+      const loreCatalog = appState.loreCatalog || appState.catalog?.lore;
+      if (loreCatalog) {
+        el.badgeMenuLoreCount.textContent = `${loreCatalog.unlockedCount}/${loreCatalog.totalCount}`;
+      }
+    }
   }
 
   function renderTopHud() {
@@ -602,6 +1086,13 @@
     const pct = Math.min(100, (live.distanceTraveledLy / s.mothership.distanceTotalLy) * 100);
     el.homelandBarFill.style.width = `${pct.toFixed(2)}%`;
     el.homelandDistance.textContent = `${Math.ceil(remainingLy).toLocaleString('en-US')} LY`;
+
+    if (el.signalProgressText) {
+      const sig = getSignalDecryptionProgress(s, live.distanceTraveledLy);
+      el.signalProgressText.textContent = sig.allUnlocked
+        ? `SIG ${sig.unlockedCount}/${sig.totalCount}`
+        : `SIG ${Math.floor(sig.progressInInterval)}/${sig.interval} LY`;
+    }
   }
 
   function renderBadges() {
@@ -1150,6 +1641,15 @@
       if (timer) timer.textContent = remaining === 0 ? 'Deploying...' : `${formatDuration(remaining)} remaining`;
     }
 
+    // Trigger immediate server decryption sync when passive transit crosses the next 500 LY milestone
+    const sig = getSignalDecryptionProgress(s, live.distanceTraveledLy);
+    if (
+      !sig.allUnlocked &&
+      Math.floor(live.distanceTraveledLy / sig.interval) > (Number(s.lore?.milestonesClaimed) || 0)
+    ) {
+      needsServerSync = true;
+    }
+
     if (needsServerSync || Date.now() - appState.lastSyncAt > 15000) {
       syncWithServer();
     }
@@ -1215,6 +1715,100 @@
         }
       });
     }
+
+    if (el.btnToggleMenu) {
+      el.btnToggleMenu.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleSystemMenu();
+      });
+    }
+
+    if (el.btnCloseMenu) {
+      el.btnCloseMenu.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleSystemMenu(false);
+      });
+    }
+
+    if (el.btnSignalStatus) {
+      el.btnSignalStatus.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleSystemMenu(true, 'lore');
+      });
+    }
+
+    if (el.systemMenuModal) {
+      el.systemMenuModal.addEventListener('click', (e) => {
+        if (e.target === el.systemMenuModal) {
+          sound?.unlock();
+          sound?.playClick();
+          toggleSystemMenu(false);
+          return;
+        }
+
+        const tabBtn = e.target.closest('button[data-menu-view]');
+        if (tabBtn) {
+          sound?.unlock();
+          sound?.playClick();
+          setMenuView(tabBtn.dataset.menuView);
+          return;
+        }
+
+        const loreFilterBtn = e.target.closest('button[data-lore-filter]');
+        if (loreFilterBtn) {
+          sound?.unlock();
+          sound?.playClick();
+          appState.loreCategoryFilter = loreFilterBtn.dataset.loreFilter;
+          renderLoreArchive(appState.state, appState.loreCatalog || appState.catalog?.lore);
+          return;
+        }
+
+        const hubBtn = e.target.closest('#btn-return-hub');
+        if (hubBtn && navigator.sendBeacon) {
+          navigator.sendBeacon('/api/sync', new Blob(['{}'], { type: 'application/json' }));
+        }
+      });
+    }
+
+    if (el.loreModal) {
+      el.loreModal.addEventListener('click', (e) => {
+        if (e.target === el.loreModal) {
+          sound?.unlock();
+          sound?.playClick();
+          closeLoreModal(false);
+        }
+      });
+    }
+
+    if (el.btnLoreAck) {
+      el.btnLoreAck.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playCollect();
+        closeLoreModal(false);
+      });
+    }
+
+    if (el.btnLoreOpenArchive) {
+      el.btnLoreOpenArchive.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        closeLoreModal(true);
+      });
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (appState.activeLoreModal) {
+        closeLoreModal(false);
+      } else if (appState.menuOpen) {
+        toggleSystemMenu(false);
+      } else if (appState.devOpen) {
+        toggleDevPanel(false);
+      }
+    });
 
     document.querySelectorAll('.desktop-tabs .tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1423,9 +2017,21 @@
       await sendAction({ type: 'DEV_SIMULATE_OFFLINE', minutes: 15 }, { toast: false });
     });
 
+    if (el.devSimDistance) {
+      el.devSimDistance.addEventListener('click', async () => {
+        sound?.unlock();
+        sound?.playClick();
+        await sendAction({ type: 'DEV_ADVANCE_DISTANCE', distanceLy: 500 });
+      });
+    }
+
     el.devResetSave.addEventListener('click', async () => {
       sound?.unlock();
       sound?.playClick();
+      appState.loreModalQueue = [];
+      appState.activeLoreModal = null;
+      appState.loreCategoryFilter = 'all';
+      el.loreModal?.classList.add('hidden');
       await sendAction({ type: 'DEV_RESET_SAVE' });
       el.welcomeBanner.classList.add('hidden');
     });

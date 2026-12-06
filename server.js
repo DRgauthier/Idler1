@@ -4,18 +4,22 @@ const path = require('path');
 const express = require('express');
 const { resolvePlayerMiddleware } = require('./lib/auth');
 const { ensureSavesDir, loadSave, writeSave } = require('./lib/storage');
+const { ensureLoreDir } = require('./lib/loreRepository');
 const {
+  LORE_MILESTONE_INTERVAL_LY,
   createInitialState,
   normalizeState,
   advanceSimulation,
   applyAction,
   getCatalog,
+  buildLoreCatalogForState,
 } = require('./lib/gameEngine');
 
 const PORT = Number(process.env.PORT) || 3002;
 const HOST = process.env.HOST || '0.0.0.0';
 
 ensureSavesDir();
+ensureLoreDir();
 
 const app = express();
 app.disable('x-powered-by');
@@ -51,20 +55,43 @@ app.get('/api/state', resolvePlayerMiddleware, (req, res) => {
       (recap.elapsedMs >= 5000 ||
         recap.completedMissions.length > 0 ||
         recap.totalFabricated > 0 ||
-        recap.aiCoresGained > 0);
+        recap.aiCoresGained > 0 ||
+        (recap.unlockedLore && recap.unlockedLore.length > 0));
 
     res.json({
       ok: true,
       isNewPlayer,
       player: req.player,
       state,
-      catalog: getCatalog(),
+      catalog: getCatalog(state),
       serverTime: now,
       offlineRecap: hasNotableOfflineProgress ? recap : null,
+      unlockedLore: recap?.unlockedLore || [],
     });
   } catch (err) {
     console.error('[GET /api/state] Error:', err);
     res.status(500).json({ ok: false, error: 'Failed to load player state.' });
+  }
+});
+
+// Read modular lore repository status & unlocked signals for authenticated player
+app.get('/api/lore', resolvePlayerMiddleware, (req, res) => {
+  try {
+    const now = Date.now();
+    const { email } = req.player;
+    const rawSave = loadSave(email);
+    const state = rawSave
+      ? normalizeState(rawSave, email, now)
+      : createInitialState(email, now);
+
+    res.json({
+      ok: true,
+      lore: buildLoreCatalogForState(state, LORE_MILESTONE_INTERVAL_LY),
+      activeBonuses: state.lore?.activeBonuses || {},
+    });
+  } catch (err) {
+    console.error('[GET /api/lore] Error:', err);
+    res.status(500).json({ ok: false, error: 'Failed to load lore archive.' });
   }
 });
 
@@ -81,11 +108,14 @@ app.post('/api/action', resolvePlayerMiddleware, (req, res) => {
     const result = applyAction(state, req.body, now);
     writeSave(email, state);
 
+    const loreCatalog = buildLoreCatalogForState(state, LORE_MILESTONE_INTERVAL_LY);
+
     if (!result.ok) {
       return res.status(400).json({
         ok: false,
         error: result.error,
         state,
+        loreCatalog,
         serverTime: now,
         recap: result.liveRecap || null,
       });
@@ -95,6 +125,7 @@ app.post('/api/action', resolvePlayerMiddleware, (req, res) => {
       ok: true,
       message: result.message || 'Action applied.',
       state,
+      loreCatalog,
       serverTime: now,
       recap: result.liveRecap || null,
       offlineRecap: result.simulatedRecap || null,
@@ -121,6 +152,7 @@ app.post('/api/sync', resolvePlayerMiddleware, (req, res) => {
     res.json({
       ok: true,
       state,
+      loreCatalog: buildLoreCatalogForState(state, LORE_MILESTONE_INTERVAL_LY),
       serverTime: now,
       recap,
     });

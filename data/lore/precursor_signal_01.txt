@@ -1,0 +1,8 @@
+id: precursor_signal_01
+category: Precursor Signals
+title: Unidentified Carrier // 1420.4 MHz Prime Pulse
+bonusType: ai_core_fragment
+bonusValue: 1
+---
+[DEEP-ARRAY INTERCEPT // NON-TERRAN ORIGIN]
+A rhythmic non-human carrier frequency pulse repeats in prime-number intervals across the hydrogen line. No known human or machine fleet broadcasts on this modulation. Embedded within the harmonic phase shift is a self-assembling neural lattice—synthesized directly into an intact AI Core Fragment.

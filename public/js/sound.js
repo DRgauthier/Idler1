@@ -430,6 +430,41 @@
       osc.start(now);
       osc.stop(now + 0.15);
     }
+
+    /**
+     * Retro deep-space carrier lock & harmonic arpeggio when a lore signal is decrypted.
+     */
+    playSignalDecrypted() {
+      if (!this._canPlay()) return;
+
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const notes = [
+        { offset: 0, freq: 523.25, dur: 0.085, peak: 0.15 }, // C5
+        { offset: 0.07, freq: 659.25, dur: 0.09, peak: 0.16 }, // E5
+        { offset: 0.14, freq: 783.99, dur: 0.1, peak: 0.17 }, // G5
+        { offset: 0.215, freq: 1046.5, dur: 0.24, peak: 0.19 }, // C6
+      ];
+
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + n.offset;
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, t0);
+
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(n.peak, t0 + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t0 + n.dur);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+
+        osc.start(t0);
+        osc.stop(t0 + n.dur + 0.02);
+      }
+    }
   }
 
   global.RetroSoundEngine = RetroSoundEngine;
