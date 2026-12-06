@@ -11,6 +11,13 @@
   const AUTO_CYCLE_INTERVAL_SEC = 42;
   const TRANSITION_DURATION_SEC = 3.2;
 
+  // Milestone 3.5: Ambient raider encounter pacing & hangar scramble limits
+  const MIN_SKIRMISH_INTERVAL_SEC = 90;
+  const MAX_SKIRMISH_INTERVAL_SEC = 150;
+  const SKIRMISH_APPROACH_SEC = 2.0;
+  const MIN_SCRAMBLE_FIGHTERS = 2;
+  const MAX_SCRAMBLE_FIGHTERS = 4;
+
   // Deterministic PRNG so pixel art stamps and starfields look intentionally composed
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -221,12 +228,6 @@
     return canvas;
   }
 
-  const ESCORT_SLOTS = [
-    { ox: 14, oy: -28, phase: 0.4, bobFreqX: 0.95, bobFreqY: 1.35, defaultVariant: 'lightFighter' },
-    { ox: 16, oy: 29, phase: 2.2, bobFreqX: 1.1, bobFreqY: 1.45, defaultVariant: 'reconDrone' },
-    { ox: -4, oy: -38, phase: 4.1, bobFreqX: 0.85, bobFreqY: 1.2, defaultVariant: 'heavyBomber' },
-  ];
-
   class PixelSpaceRenderer {
     constructor(displayCanvas) {
       this.displayCanvas = displayCanvas;
@@ -283,11 +284,13 @@
       this.hangarFlashes = [];
       this.shootingStars = [];
       this.drones = [];
+      // Only holds fighters actively scrambled for combat or returning to dock (empty during peaceful drift)
       this.escorts = [];
 
       // Cosmetic, zero-damage background skirmish state
       this.skirmish = null;
-      this.nextSkirmishTimer = 11.5; // First ambient encounter shortly after launch
+      this.nextSkirmishTimer = this._rollNextSkirmishDelay();
+      this.pdTarget = null;
       this.lasers = [];
       this.shieldGlints = [];
       this.muzzleFlashes = [];
@@ -296,7 +299,6 @@
       this._initAssets();
       this._initParallaxEntities();
       this.resize();
-      this._syncEscorts(this._getShipCenter(), true);
     }
 
     _initAssets() {
@@ -407,8 +409,24 @@
       this.sound = soundEngine || null;
     }
 
+    _rollNextSkirmishDelay() {
+      return (
+        MIN_SKIRMISH_INTERVAL_SEC +
+        Math.random() * (MAX_SKIRMISH_INTERVAL_SEC - MIN_SKIRMISH_INTERVAL_SEC)
+      );
+    }
+
+    _getReadyFighterCount() {
+      return Math.max(
+        0,
+        Number(this.shipState.fighterSquadrons?.ready ?? this.shipState.fighterReadyCount) || 0
+      );
+    }
+
     getActiveEscortCount() {
-      return this.escorts.filter((es) => es.state === 'intercept' || es.state === 'strafe').length;
+      return this.escorts.filter(
+        (es) => es.state === 'launching' || es.state === 'intercept' || es.state === 'strafe'
+      ).length;
     }
 
     setShipState(partial) {
@@ -421,7 +439,7 @@
           total: partial.fighterCount ?? this.shipState.fighterCount,
         };
       }
-      this._syncEscorts(this._getShipCenter(), this.time < 0.25);
+      this._reconcileAirborneEscorts();
     }
 
     setEnvironment(envId, instant = false) {
@@ -485,7 +503,8 @@
     }
 
     /**
-     * Visually launch autonomous fighter drones or boarding drop-pods from the hangar bays.
+     * Visually launch dispatched expedition craft from the mothership's hangar bays
+     * and rapidly thrust/warp them off-screen.
      */
     spawnSquadronLaunch(category = 'space', count = 2, unitTypes = []) {
       const ship = this._getShipCenter();
@@ -507,24 +526,26 @@
         this.launchedCraft.push({
           category,
           variant,
-          x: ship.x + bay.ox - 2 + (i % 2) * 3,
+          x: ship.x + bay.ox - 1 + (i % 2) * 2,
           y: ship.y + bay.oy,
-          vx: 16 + i * 3,
-          vy: bay.dirY * (14 + (i % 3) * 6),
-          age: -i * 0.18, // Staggered bay launch
-          life: 4.6 + i * 0.3,
+          vx: 26 + i * 4,
+          vy: bay.dirY * (28 + (i % 3) * 9),
+          age: -i * 0.14, // Crisp staggered bay launch
+          life: 2.8 + i * 0.2,
           bayOx: bay.ox,
           bayOy: bay.oy,
+          bayFlashed: false,
+          warpBurstDone: false,
         });
       }
 
-      // Brief hangar launch bay glow
+      // Immediate hangar bay release glow
       for (const bay of bays) {
         this.hangarFlashes.push({
           ox: bay.ox,
           oy: bay.oy,
-          life: 0.55,
-          maxLife: 0.55,
+          life: 0.45,
+          maxLife: 0.45,
           color: category === 'ground' ? '#fbbf24' : '#38bdf8',
         });
       }
@@ -582,7 +603,8 @@
 
     /**
      * Trigger a purely cosmetic, zero-damage background skirmish event on the canvas.
-     * Scales from 1-2 enemy fighters (Tier 1) up to larger wings + a small enemy frigate (Tier 3-4).
+     * Scales from 2 enemy fighters (Tier 1) up to larger wings + an enemy frigate (Tier 3-4),
+     * paced to last ~12-18 seconds with dynamic hangar fighter scramble when fighters are ready.
      */
     triggerSkirmish(forceTier = null) {
       const tier = forceTier ? Math.max(1, Math.min(4, forceTier)) : this._getSkirmishTier();
@@ -592,34 +614,54 @@
       // Keep combat engagement nicely framed in visible space even with the right HUD drawer open
       const drawerOpenLandscape = !this.isPortrait && this.targetAnchorNormX < 0.45;
       const engageBaseX = this.isPortrait
-        ? Math.min(this.bufW - 38, ship.x + 74)
+        ? Math.min(this.bufW - 38, ship.x + 76)
         : drawerOpenLandscape
-          ? Math.min(Math.round(this.bufW * 0.55), ship.x + 88)
-          : Math.min(this.bufW - 68, ship.x + 115);
+          ? Math.min(Math.round(this.bufW * 0.55), ship.x + 92)
+          : Math.min(this.bufW - 72, ship.x + 118);
 
       const fighterCount = tier === 1 ? 2 : tier === 2 ? 3 : tier === 3 ? 4 : 5;
       const includeFrigate = tier >= 3;
+      const totalEnemyCount = fighterCount + (includeFrigate ? 1 : 0);
+
+      // Estimate how many docked fighters will scramble so enemy durability keeps encounters ~12-18s
+      const readyCount = this._getReadyFighterCount();
+      const plannedScramble =
+        readyCount <= 0
+          ? 0
+          : readyCount === 1
+            ? 1
+            : Math.min(
+                readyCount,
+                Math.max(MIN_SCRAMBLE_FIGHTERS, Math.min(MAX_SCRAMBLE_FIGHTERS, totalEnemyCount))
+              );
+
+      const fighterHp = 11 + tier * 2 + Math.round(plannedScramble * 1.5);
+      const frigateHp = 28 + tier * 4 + plannedScramble * 3;
 
       for (let i = 0; i < fighterCount; i++) {
         const side = i % 2 === 0 ? -1 : 1;
-        const spreadY = side * (22 + Math.floor(i / 2) * 18);
-        const targetX = engageBaseX + (i % 3) * 12 - (includeFrigate ? 14 : 0);
-        const targetY = Math.max(24, Math.min(this.bufH - 24, ship.y + spreadY));
+        const spreadY = side * (24 + Math.floor(i / 2) * 18);
+        const targetX = engageBaseX + (i % 3) * 14 - (includeFrigate ? 14 : 0);
+        const targetY = Math.max(26, Math.min(this.bufH - 26, ship.y + spreadY));
 
         enemies.push({
           kind: 'fighter',
-          x: this.bufW + 18 + i * 16,
-          y: targetY + side * 24,
+          x: this.bufW + 20 + i * 16,
+          y: targetY + side * 26,
           targetX,
           targetY,
           phase: i * 1.45,
-          ampX: 9 + (i % 2) * 5,
-          ampY: 9 + (i % 3) * 4,
-          fireCooldown: 0.7 + i * 0.45,
+          ampX: 16 + (i % 3) * 5,
+          ampY: 16 + (i % 3) * 6,
+          freqX: 1.15 + (i % 3) * 0.25,
+          freqY: 1.55 + (i % 2) * 0.35,
+          fireCooldown: 0.8 + i * 0.45,
           hitFlash: 0,
-          hp: 5 + tier,
+          hp: fighterHp,
+          maxHp: fighterHp,
           destroyed: false,
-          retreatVy: side * (26 + i * 5),
+          retreatVx: 145 + (i % 3) * 25,
+          retreatVy: side * (24 + i * 6),
         });
       }
 
@@ -627,36 +669,41 @@
         const frigY = Math.max(36, Math.min(this.bufH - 36, ship.y + (tier >= 4 ? -6 : 8)));
         enemies.push({
           kind: 'frigate',
-          x: this.bufW + 46,
+          x: this.bufW + 48,
           y: frigY,
-          targetX: engageBaseX + (this.isPortrait ? 8 : drawerOpenLandscape ? 16 : 24),
+          targetX: engageBaseX + (this.isPortrait ? 10 : drawerOpenLandscape ? 18 : 26),
           targetY: frigY,
           phase: 0.6,
-          ampX: 5,
-          ampY: 6,
-          fireCooldown: 1.15,
+          ampX: 9,
+          ampY: 10,
+          freqX: 0.72,
+          freqY: 0.92,
+          fireCooldown: 1.2,
           hitFlash: 0,
-          hp: 14 + tier * 2,
+          hp: frigateHp,
+          maxHp: frigateHp,
           destroyed: false,
+          retreatVx: 96,
           retreatVy: -14,
           smokeTimer: 0,
         });
       }
 
+      const baseEngageSec = tier === 1 ? 10.5 : tier === 2 ? 11.2 : tier === 3 ? 12.0 : 12.5;
       this.skirmish = {
         tier,
         phase: 'approach', // 'approach' -> 'engage' -> 'retreat'
         timer: 0,
-        engageDuration: includeFrigate ? 11.5 : tier === 2 ? 9.5 : 8.0,
-        mothershipFireCd: 0.45,
+        engageDuration: baseEngageSec + Math.random() * 2.0,
+        mothershipFireCd: 0.55,
         enemies,
       };
 
-      // Scramble 1-3 idle escort drones if fighters are ready; 0 Ready => turrets only
+      // Dynamically scramble 2-4 docked fighters from hangar bays if ready; 0 Ready => turrets only
       this._scrambleEscortsForSkirmish();
 
-      // Reset next automatic skirmish countdown
-      this.nextSkirmishTimer = 26 + Math.random() * 14;
+      // Schedule next ambient encounter 90-150 seconds after this skirmish resolves
+      this.nextSkirmishTimer = this._rollNextSkirmishDelay();
       return tier;
     }
 
@@ -862,37 +909,71 @@
         if (f.life <= 0) this.hangarFlashes.splice(i, 1);
       }
 
-      // Update departing launched mission squadrons
+      // Update departing launched mission squadrons (quick bay exit -> warp/thrust off-screen)
       for (let i = this.launchedCraft.length - 1; i >= 0; i--) {
         const c = this.launchedCraft[i];
         c.age += dt;
         if (c.age < 0) {
-          // Stay tucked at hangar bay until staggered release
+          // Stay tucked inside hangar bay until staggered release
           c.x = ship.x + c.bayOx;
           c.y = ship.y + c.bayOy;
           continue;
         }
-        if (c.age > 0.55) {
-          c.vy *= Math.pow(0.22, dt);
-          c.vx += 64 * dt;
+        if (!c.bayFlashed) {
+          c.bayFlashed = true;
+          this.hangarFlashes.push({
+            ox: c.bayOx,
+            oy: c.bayOy,
+            life: 0.34,
+            maxLife: 0.34,
+            color: c.category === 'ground' ? '#fbbf24' : '#38bdf8',
+          });
+        }
+        if (c.age > 0.34) {
+          // Align onto outbound heading and ignite high-thrust warp burn off-screen
+          c.vy *= Math.pow(0.06, dt);
+          c.vx = Math.min(360, c.vx + 275 * dt);
+        } else {
+          c.vx += 45 * dt;
         }
         c.x += c.vx * dt;
         c.y += c.vy * dt;
 
-        // Subtle thruster trail for launching craft
-        if (Math.random() < dt * 16) {
+        // Crisp warp-ignition burst once craft clears the hull and kicks into high thrust
+        if (c.vx > 135 && !c.warpBurstDone) {
+          c.warpBurstDone = true;
+          for (let s = 0; s < 5; s++) {
+            this.particles.push({
+              x: c.x - 4,
+              y: c.y + (Math.random() - 0.5) * 3,
+              vx: -(60 + Math.random() * 55),
+              vy: (Math.random() - 0.5) * 20,
+              life: 0.22 + Math.random() * 0.1,
+              maxLife: 0.32,
+              color: s === 0 ? '#ffffff' : c.category === 'ground' ? '#fde047' : '#38bdf8',
+            });
+          }
+        }
+
+        // Bright thruster trail for departing craft
+        if (Math.random() < dt * (c.vx > 135 ? 36 : 20)) {
           this.particles.push({
             x: c.x - 4,
-            y: c.y,
-            vx: -25,
-            vy: (Math.random() - 0.5) * 4,
-            life: 0.2,
-            maxLife: 0.2,
-            color: c.category === 'ground' ? '#fde047' : '#7dd3fc',
+            y: c.y + (Math.random() - 0.5) * 1.5,
+            vx: -(34 + c.vx * 0.16),
+            vy: (Math.random() - 0.5) * 5,
+            life: c.vx > 135 ? 0.24 : 0.18,
+            maxLife: 0.24,
+            color:
+              c.vx > 160 && Math.random() < 0.35
+                ? '#ffffff'
+                : c.category === 'ground'
+                  ? '#fde047'
+                  : '#7dd3fc',
           });
         }
 
-        if (c.age >= c.life || c.x > this.bufW + 30) {
+        if (c.age >= c.life || c.x > this.bufW + 34) {
           this.launchedCraft.splice(i, 1);
         }
       }
@@ -940,7 +1021,7 @@
         }
       }
 
-      // Update cosmetic zero-damage background skirmish events & active escort fighters
+      // Update cosmetic zero-damage background skirmish events & scrambled defense fighters
       this._updateSkirmish(dt, ship);
       this._updateEscorts(dt, ship);
 
@@ -963,118 +1044,124 @@
       }
     }
 
-    _getEscortHoverPos(ship, slotIndex) {
-      const slot = ESCORT_SLOTS[slotIndex % ESCORT_SLOTS.length];
-      return {
-        x: ship.x + slot.ox + Math.sin(this.time * slot.bobFreqX + slot.phase) * 7.5,
-        y: ship.y + slot.oy + Math.cos(this.time * slot.bobFreqY + slot.phase) * 3.5,
-      };
-    }
+    /**
+     * Keep airborne scrambled fighters consistent if ready fighter count drops mid-skirmish
+     * (e.g., player dispatches fighters on a Space Operation during an active raid).
+     * Never spawns idle hovering escorts during peaceful drift.
+     */
+    _reconcileAirborneEscorts() {
+      if (this.escorts.length === 0) return;
+      const readyCount = this._getReadyFighterCount();
+      let activeCount = this.getActiveEscortCount();
+      if (activeCount <= readyCount) return;
 
-    _syncEscorts(ship, snapToSlot = false) {
-      const readyCount = Math.max(
-        0,
-        Math.min(
-          3,
-          Number(this.shipState.fighterSquadrons?.ready ?? this.shipState.fighterReadyCount) || 0
-        )
-      );
-      const readyTypes = Array.isArray(this.shipState.readyFighterTypes)
-        ? this.shipState.readyFighterTypes
-        : [];
-
-      // Remove excess escorts if fighters were dispatched on active missions
-      while (this.escorts.length > readyCount) {
-        let removeIdx = this.escorts.findIndex((es) => es.state === 'idle');
-        if (removeIdx === -1) {
-          removeIdx = this.escorts.findIndex((es) => es.state === 'returning');
-        }
-        if (removeIdx === -1) {
-          removeIdx = this.escorts.length - 1;
-        }
-        this.escorts.splice(removeIdx, 1);
-      }
-
-      // Add idle escorts up to readyCount (max 3 hovering beside the mothership)
-      const usedSlots = new Set(this.escorts.map((es) => es.slotIndex));
-      const bays = this._getHangarBayOffsets();
-      while (this.escorts.length < readyCount) {
-        let slotIndex = 0;
-        while (usedSlots.has(slotIndex) && slotIndex < ESCORT_SLOTS.length) {
-          slotIndex++;
-        }
-        usedSlots.add(slotIndex);
-
-        const slot = ESCORT_SLOTS[slotIndex % ESCORT_SLOTS.length];
-        const variant = readyTypes[this.escorts.length] || slot.defaultVariant;
-        const hover = this._getEscortHoverPos(ship, slotIndex);
-        const bay = bays[slotIndex % bays.length];
-        const startAtSlot = snapToSlot || this.time < 0.25;
-
-        this.escorts.push({
-          slotIndex,
-          variant,
-          state: startAtSlot ? 'idle' : 'returning',
-          x: startAtSlot ? hover.x : ship.x + bay.ox,
-          y: startAtSlot ? hover.y : ship.y + bay.oy,
-          vx: startAtSlot ? 0 : 18,
-          vy: startAtSlot ? 0 : bay.dirY * 18,
-          facing: 1,
-          targetEnemy: null,
-          stateTimer: 0,
-          strafeAngle: slotIndex * 2.1,
-          strafeDir: slotIndex % 2 === 0 ? -1 : 1,
-          strafeRadiusX: 16 + (slotIndex % 2) * 5,
-          strafeRadiusY: 16 + (slotIndex % 3) * 4,
-          fireCooldown: 0.28 + slotIndex * 0.16,
-        });
-      }
-
-      // Reflect actual ready fighter variants when station-keeping
-      for (let i = 0; i < this.escorts.length; i++) {
-        if (readyTypes[i] && this.escorts[i].state === 'idle') {
-          this.escorts[i].variant = readyTypes[i];
+      for (let i = this.escorts.length - 1; i >= 0 && activeCount > readyCount; i--) {
+        const es = this.escorts[i];
+        if (es.state === 'launching' && es.launchDelay > 0) {
+          // Still inside hangar bay; cancel launch cleanly
+          this.escorts.splice(i, 1);
+          activeCount--;
+        } else if (es.state === 'launching' || es.state === 'intercept' || es.state === 'strafe') {
+          es.state = 'docking';
+          es.stateTimer = 0;
+          es.targetEnemy = null;
+          activeCount--;
         }
       }
     }
 
+    /**
+     * Dynamic Scramble Sequence: launch 2-4 ready docked fighters from the mothership's
+     * hangar bays when raiders enter the sector (or 0 if all fighters are out on missions).
+     */
     _scrambleEscortsForSkirmish() {
       if (!this.skirmish) return 0;
       const aliveEnemies = this.skirmish.enemies.filter((e) => !e.destroyed);
       if (aliveEnemies.length === 0) return 0;
 
+      const readyCount = this._getReadyFighterCount();
+      if (readyCount <= 0) {
+        // 0 Ready => turrets only; let any fighters still docking finish returning to bay
+        for (const es of this.escorts) {
+          es.state = 'docking';
+          es.targetEnemy = null;
+        }
+        return 0;
+      }
+
+      const desired =
+        readyCount === 1
+          ? 1
+          : Math.min(
+              readyCount,
+              Math.max(
+                MIN_SCRAMBLE_FIGHTERS,
+                Math.min(MAX_SCRAMBLE_FIGHTERS, aliveEnemies.length)
+              )
+            );
+
       const ship = this._getShipCenter();
-      this._syncEscorts(ship, false);
+      const bays = this._getHangarBayOffsets();
+      const readyTypes = Array.isArray(this.shipState.readyFighterTypes)
+        ? this.shipState.readyFighterTypes
+        : [];
+      const fallbackVariants = ['lightFighter', 'reconDrone', 'heavyBomber', 'lightFighter'];
 
-      if (this.escorts.length === 0) return 0;
-
-      // Prefer idle/returning escorts floating near the mothership, then active escorts if re-triggered mid-combat
-      const candidates = [...this.escorts].sort((a, b) => {
-        const rank = (es) => (es.state === 'idle' ? 0 : es.state === 'returning' ? 1 : 2);
-        return rank(a) - rank(b);
-      });
-
-      // Select 1-3 escort drones based on available ready fighters & raider wing size
-      const desired = Math.min(candidates.length, Math.max(1, Math.min(3, aliveEnemies.length)));
       let scrambled = 0;
 
-      for (let i = 0; i < candidates.length; i++) {
-        const es = candidates[i];
-        if (i < desired) {
-          es.state = 'intercept';
+      // Re-engage any already airborne fighters (e.g. if a new skirmish starts while fighters are docking)
+      for (let i = 0; i < this.escorts.length; i++) {
+        const es = this.escorts[i];
+        if (scrambled < desired) {
+          es.state = es.state === 'launching' ? 'launching' : 'intercept';
           es.stateTimer = 0;
-          es.targetEnemy = aliveEnemies[i % aliveEnemies.length];
-          es.strafeDir = i % 2 === 0 ? -1 : 1;
+          es.targetEnemy = aliveEnemies[scrambled % aliveEnemies.length];
+          es.strafeDir = scrambled % 2 === 0 ? -1 : 1;
           es.strafeAngle = es.strafeDir > 0 ? -Math.PI * 0.65 : Math.PI * 0.65;
-          es.fireCooldown = 0.32 + i * 0.16;
-          es.vx = 54;
-          es.vy = es.strafeDir * 18;
+          es.fireCooldown = 0.45 + scrambled * 0.18;
           scrambled++;
-        } else if (es.state === 'intercept' || es.state === 'strafe') {
-          es.state = 'returning';
+        } else {
+          es.state = 'docking';
           es.stateTimer = 0;
           es.targetEnemy = null;
         }
+      }
+
+      // Launch remaining fighters directly out of the mothership's hangar bays
+      let launchedFromBay = 0;
+      while (scrambled < desired) {
+        const idx = scrambled;
+        const bay = bays[idx % bays.length];
+        const variant = readyTypes[idx] || fallbackVariants[idx % fallbackVariants.length];
+
+        this.escorts.push({
+          slotIndex: idx,
+          variant,
+          state: 'launching',
+          launchDelay: launchedFromBay * 0.16,
+          launchFlashed: false,
+          launchDuration: 0.36,
+          bayIndex: idx % bays.length,
+          x: ship.x + bay.ox,
+          y: ship.y + bay.oy,
+          vx: 0,
+          vy: 0,
+          facing: 1,
+          targetEnemy: aliveEnemies[idx % aliveEnemies.length],
+          stateTimer: 0,
+          strafeAngle: (idx % 2 === 0 ? 1 : -1) * Math.PI * 0.65 + idx * 0.5,
+          strafeDir: idx % 2 === 0 ? -1 : 1,
+          strafeRadiusX: 18 + (idx % 3) * 4,
+          strafeRadiusY: 16 + ((idx + 1) % 3) * 4,
+          fireCooldown: 0.48 + idx * 0.16,
+        });
+
+        scrambled++;
+        launchedFromBay++;
+      }
+
+      if (launchedFromBay > 0 && this.sound && typeof this.sound.playScramble === 'function') {
+        this.sound.playScramble();
       }
 
       return scrambled;
@@ -1110,32 +1197,84 @@
     }
 
     _updateEscorts(dt, ship) {
-      this._syncEscorts(ship, false);
+      if (this.escorts.length === 0) return;
 
       const sk = this.skirmish;
       const combatActive = Boolean(sk && (sk.phase === 'approach' || sk.phase === 'engage'));
       const aliveEnemies = combatActive ? sk.enemies.filter((e) => !e.destroyed) : [];
+      const bays = this._getHangarBayOffsets();
 
-      for (let i = 0; i < this.escorts.length; i++) {
+      for (let i = this.escorts.length - 1; i >= 0; i--) {
         const es = this.escorts[i];
-        es.stateTimer += dt;
-        const hover = this._getEscortHoverPos(ship, es.slotIndex);
+        const bay = bays[(es.bayIndex ?? es.slotIndex) % bays.length];
 
-        if (es.state === 'idle') {
-          const follow = Math.min(1, dt * 5.2);
-          const nextX = es.x + (hover.x - es.x) * follow;
-          const nextY = es.y + (hover.y - es.y) * follow;
-          es.vx = (nextX - es.x) / dt;
-          es.vy = (nextY - es.y) / dt;
-          es.x = nextX;
-          es.y = nextY;
+        // 1. Emerging from mothership hangar bay
+        if (es.state === 'launching') {
+          if (!combatActive || aliveEnemies.length === 0) {
+            if (es.launchDelay > 0) {
+              this.escorts.splice(i, 1);
+            } else {
+              es.state = 'docking';
+              es.stateTimer = 0;
+              es.targetEnemy = null;
+            }
+            continue;
+          }
+
+          if (es.launchDelay > 0) {
+            es.launchDelay -= dt;
+            es.x = ship.x + bay.ox;
+            es.y = ship.y + bay.oy;
+            continue;
+          }
+
+          if (!es.launchFlashed) {
+            es.launchFlashed = true;
+            es.x = ship.x + bay.ox;
+            es.y = ship.y + bay.oy;
+            es.vx = 44;
+            es.vy = bay.dirY * (44 + (es.slotIndex % 2) * 14);
+            es.facing = 1;
+            this.hangarFlashes.push({
+              ox: bay.ox,
+              oy: bay.oy,
+              life: 0.42,
+              maxLife: 0.42,
+              color: '#38bdf8',
+            });
+          }
+
+          es.stateTimer += dt;
+          es.vx += 105 * dt;
+          es.vy *= Math.pow(0.45, dt);
+          es.x += es.vx * dt;
+          es.y += es.vy * dt;
           es.facing = 1;
+
+          if (Math.random() < dt * 24) {
+            this.particles.push({
+              x: es.x - 4,
+              y: es.y,
+              vx: -es.vx * 0.3 - 18,
+              vy: (Math.random() - 0.5) * 8,
+              life: 0.2,
+              maxLife: 0.2,
+              color: Math.random() < 0.5 ? '#38bdf8' : '#2dd4bf',
+            });
+          }
+
+          if (es.stateTimer >= es.launchDuration) {
+            es.state = 'intercept';
+            es.stateTimer = 0;
+          }
           continue;
         }
 
+        // 2. Intercepting & executing dogfight strafing runs against raiders
         if (es.state === 'intercept' || es.state === 'strafe') {
+          es.stateTimer += dt;
           if (!combatActive || aliveEnemies.length === 0) {
-            es.state = 'returning';
+            es.state = 'docking';
             es.stateTimer = 0;
             es.targetEnemy = null;
           } else {
@@ -1155,20 +1294,20 @@
 
             const target = es.targetEnemy;
             if (es.state === 'intercept') {
-              const tx = Math.max(ship.x + 28, Math.min(this.bufW - 18, target.x - 22));
-              const ty = Math.max(16, Math.min(this.bufH - 16, target.y + es.strafeDir * 15));
+              const tx = Math.max(ship.x + 30, Math.min(this.bufW - 18, target.x - 20));
+              const ty = Math.max(16, Math.min(this.bufH - 16, target.y + es.strafeDir * 14));
               const dx = tx - es.x;
               const dy = ty - es.y;
               const dist = Math.hypot(dx, dy) || 1;
-              const desiredSpeed = 124;
-              const steer = Math.min(1, dt * 5.8);
+              const desiredSpeed = 140;
+              const steer = Math.min(1, dt * 6.2);
               es.vx += ((dx / dist) * desiredSpeed - es.vx) * steer;
               es.vy += ((dy / dist) * desiredSpeed - es.vy) * steer;
               es.x += es.vx * dt;
               es.y += es.vy * dt;
               es.facing = es.vx < -10 ? -1 : 1;
 
-              if (Math.random() < dt * 20) {
+              if (Math.random() < dt * 22) {
                 this.particles.push({
                   x: es.x - es.facing * 4,
                   y: es.y,
@@ -1180,33 +1319,39 @@
                 });
               }
 
-              if (dist < 24 || (sk.phase === 'engage' && es.stateTimer > 1.05)) {
+              if (dist < 28 || (sk.phase === 'engage' && es.stateTimer > 1.15)) {
                 es.state = 'strafe';
                 es.stateTimer = 0;
               }
             } else {
-              // Active dogfight strafing loop around the raider
-              es.strafeAngle += es.strafeDir * (2.65 + es.slotIndex * 0.3) * dt;
+              // Active dogfight strafing sweeps around the raider squadron
+              es.strafeAngle += es.strafeDir * (2.5 + (es.slotIndex % 3) * 0.35) * dt;
               const tx = Math.max(
-                ship.x + 26,
-                Math.min(this.bufW - 14, target.x - 14 + Math.cos(es.strafeAngle) * es.strafeRadiusX)
+                ship.x + 28,
+                Math.min(
+                  this.bufW - 14,
+                  target.x - 12 + Math.cos(es.strafeAngle) * es.strafeRadiusX
+                )
               );
               const ty = Math.max(
                 16,
-                Math.min(this.bufH - 16, target.y + Math.sin(es.strafeAngle * 1.35) * es.strafeRadiusY)
+                Math.min(
+                  this.bufH - 16,
+                  target.y + Math.sin(es.strafeAngle * 1.45) * es.strafeRadiusY
+                )
               );
               const dx = tx - es.x;
               const dy = ty - es.y;
               const dist = Math.hypot(dx, dy) || 1;
-              const desiredSpeed = Math.min(132, Math.max(48, dist * 3.5));
-              const steer = Math.min(1, dt * 6.5);
+              const desiredSpeed = Math.min(138, Math.max(54, dist * 3.6));
+              const steer = Math.min(1, dt * 6.8);
               es.vx += ((dx / dist) * desiredSpeed - es.vx) * steer;
               es.vy += ((dy / dist) * desiredSpeed - es.vy) * steer;
               es.x += es.vx * dt;
               es.y += es.vy * dt;
               es.facing = target.x >= es.x - 4 ? 1 : es.vx < -12 ? -1 : 1;
 
-              if (Math.random() < dt * 14) {
+              if (Math.random() < dt * 15) {
                 this.particles.push({
                   x: es.x - es.facing * 4,
                   y: es.y,
@@ -1221,12 +1366,12 @@
 
             // Fire distinct cyan/green point-defense laser bolts while intercepting & strafing
             const distToEnemy = Math.hypot(target.x - es.x, target.y - es.y);
-            if (target.x < this.bufW - 4 && distToEnemy < 138) {
+            if (target.x < this.bufW - 4 && distToEnemy < 145) {
               es.fireCooldown -= dt;
               if (es.fireCooldown <= 0) {
-                es.fireCooldown = 0.42 + Math.random() * 0.34;
-                const aimX = target.x + (Math.random() - 0.5) * 6;
-                const aimY = target.y + (Math.random() - 0.5) * 6;
+                es.fireCooldown = 0.58 + Math.random() * 0.42;
+                const aimX = target.x + (Math.random() - 0.5) * 7;
+                const aimY = target.y + (Math.random() - 0.5) * 7;
                 const ldx = aimX - es.x;
                 const ldy = aimY - es.y;
                 const ldist = Math.hypot(ldx, ldy) || 1;
@@ -1256,39 +1401,50 @@
           }
         }
 
-        // Returning to station-keeping formation beside the hull
-        if (es.state === 'returning') {
-          const dx = hover.x - es.x;
-          const dy = hover.y - es.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 3.5) {
-            es.x = hover.x;
-            es.y = hover.y;
-            es.vx = 0;
-            es.vy = 0;
-            es.facing = 1;
-            es.state = 'idle';
-            es.stateTimer = 0;
-          } else {
-            const speed = Math.min(104, Math.max(24, dist * 2.6));
-            const steer = Math.min(1, dt * 5.5);
-            es.vx += ((dx / dist) * speed - es.vx) * steer;
-            es.vy += ((dy / dist) * speed - es.vy) * steer;
-            es.x += es.vx * dt;
-            es.y += es.vy * dt;
-            es.facing = dist > 16 && es.vx < -8 ? -1 : 1;
+        // 3. Turning back and docking cleanly into the mothership's hangar bay
+        if (es.state === 'docking') {
+          es.stateTimer += dt;
+          const bayX = ship.x + bay.ox;
+          const bayY = ship.y + bay.oy;
+          const distToBay = Math.hypot(bayX - es.x, bayY - es.y);
 
-            if (dist > 14 && Math.random() < dt * 10) {
-              this.particles.push({
-                x: es.x - es.facing * 4,
-                y: es.y,
-                vx: -es.vx * 0.2,
-                vy: (Math.random() - 0.5) * 5,
-                life: 0.16,
-                maxLife: 0.16,
-                color: '#34d399',
-              });
-            }
+          if (distToBay < 4.5 || es.stateTimer > 6.5) {
+            this.hangarFlashes.push({
+              ox: bay.ox,
+              oy: bay.oy,
+              life: 0.48,
+              maxLife: 0.48,
+              color: '#34d399',
+            });
+            this.escorts.splice(i, 1);
+            continue;
+          }
+
+          // Curve smoothly outside the hull onto bay approach corridor before tucking into the bay
+          const useApproachCorridor = distToBay > 24 && es.stateTimer < 2.2;
+          const destX = useApproachCorridor ? bayX + 12 : bayX;
+          const destY = useApproachCorridor ? bayY + bay.dirY * 14 : bayY;
+          const dx = destX - es.x;
+          const dy = destY - es.y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const speed = Math.min(116, Math.max(36, distToBay * 2.8));
+          const steer = Math.min(1, dt * 6.2);
+          es.vx += ((dx / dist) * speed - es.vx) * steer;
+          es.vy += ((dy / dist) * speed - es.vy) * steer;
+          es.x += es.vx * dt;
+          es.y += es.vy * dt;
+          es.facing = es.vx < -6 ? -1 : 1;
+
+          if (Math.random() < dt * (distToBay < 28 ? 14 : 9)) {
+            this.particles.push({
+              x: es.x - es.facing * 4,
+              y: es.y,
+              vx: -es.vx * 0.22,
+              vy: (Math.random() - 0.5) * 5,
+              life: 0.16,
+              maxLife: 0.16,
+              color: distToBay < 28 ? '#34d399' : '#67e8f9',
+            });
           }
         }
       }
@@ -1330,7 +1486,7 @@
             continue;
           }
         } else if (this.skirmish) {
-          // Check friendly PD bolt (mothership or escort) hitting enemy craft
+          // Check friendly PD bolt (mothership or scrambled fighter) hitting enemy craft
           let hitEnemy = false;
           for (const e of this.skirmish.enemies) {
             if (e.destroyed) continue;
@@ -1400,8 +1556,9 @@
         if (ex.life <= 0) this.explosions.splice(i, 1);
       }
 
-      // Spawn periodic ambient skirmish when idle
+      // Spawn periodic ambient skirmish when idle (every 90-150 seconds)
       if (!this.skirmish) {
+        this.pdTarget = null;
         this.nextSkirmishTimer -= dt;
         if (this.nextSkirmishTimer <= 0) {
           this.triggerSkirmish();
@@ -1414,42 +1571,85 @@
 
       const aliveEnemies = sk.enemies.filter((e) => !e.destroyed);
       if (aliveEnemies.length === 0) {
+        this.pdTarget = null;
         this.skirmish = null;
         return;
       }
 
-      if (sk.phase === 'approach' && sk.timer >= 1.8) {
+      if (sk.phase === 'approach' && sk.timer >= SKIRMISH_APPROACH_SEC) {
         sk.phase = 'engage';
         sk.timer = 0;
       } else if (sk.phase === 'engage' && sk.timer >= sk.engageDuration) {
         sk.phase = 'retreat';
         sk.timer = 0;
+        this.pdTarget = null;
         if (this.sound) {
           this.sound.playExplosion('dispersal');
         }
+        // Brief crimson warp-out burst on surviving raiders breaking off engagement
+        for (const e of aliveEnemies) {
+          for (let s = 0; s < 5; s++) {
+            this.particles.push({
+              x: e.x + 4,
+              y: e.y + (Math.random() - 0.5) * 4,
+              vx: -(30 + Math.random() * 40),
+              vy: (Math.random() - 0.5) * 18,
+              life: 0.24,
+              maxLife: 0.24,
+              color: s === 0 ? '#fef08a' : '#fb7185',
+            });
+          }
+        }
       }
 
-      // Move enemies and fire cosmetic laser exchanges
+      // Track nearest living raider with mothership hull point-defense cannons
+      if (sk.phase === 'approach' || sk.phase === 'engage') {
+        let closest = aliveEnemies[0];
+        let closestDist = Infinity;
+        for (const e of aliveEnemies) {
+          const d = Math.hypot(e.x - ship.x, e.y - ship.y);
+          if (d < closestDist) {
+            closestDist = d;
+            closest = e;
+          }
+        }
+        this.pdTarget = { x: closest.x, y: closest.y };
+      } else {
+        this.pdTarget = null;
+      }
+
+      // Move enemies along sweeping strafing runs and fire cosmetic laser exchanges
       let anyOnScreen = false;
+      const minX = ship.x + 44;
+      const maxX = this.bufW - 16;
       for (const e of aliveEnemies) {
         if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
 
         if (sk.phase === 'approach') {
-          const lerpRate = e.kind === 'frigate' ? 1.8 : 2.8;
+          const lerpRate = e.kind === 'frigate' ? 1.65 : 2.5;
           e.x += (e.targetX - e.x) * Math.min(1, dt * lerpRate);
           e.y += (e.targetY - e.y) * Math.min(1, dt * lerpRate);
           anyOnScreen = true;
         } else if (sk.phase === 'engage') {
-          const desiredX = e.targetX + Math.sin(this.time * (e.kind === 'frigate' ? 0.9 : 2.1) + e.phase) * e.ampX;
-          const desiredY = e.targetY + Math.cos(this.time * (e.kind === 'frigate' ? 1.1 : 2.6) + e.phase) * e.ampY;
-          e.x += (desiredX - e.x) * Math.min(1, dt * 3.5);
-          e.y += (desiredY - e.y) * Math.min(1, dt * 3.5);
+          const fx = e.freqX || (e.kind === 'frigate' ? 0.72 : 1.35);
+          const fy = e.freqY || (e.kind === 'frigate' ? 0.92 : 1.75);
+          const sweepX =
+            Math.sin(this.time * fx + e.phase) * e.ampX +
+            Math.cos(this.time * fx * 0.5 + e.phase) * (e.ampX * 0.35);
+          const sweepY =
+            Math.cos(this.time * fy + e.phase) * e.ampY +
+            Math.sin(this.time * fy * 0.6 + e.phase) * (e.ampY * 0.28);
+          const desiredX = Math.max(minX, Math.min(maxX, e.targetX + sweepX));
+          const desiredY = Math.max(18, Math.min(this.bufH - 18, e.targetY + sweepY));
+          e.x += (desiredX - e.x) * Math.min(1, dt * 3.4);
+          e.y += (desiredY - e.y) * Math.min(1, dt * 3.4);
           anyOnScreen = true;
 
           // Enemy cosmetic fire
           e.fireCooldown -= dt;
           if (e.fireCooldown <= 0) {
-            e.fireCooldown = e.kind === 'frigate' ? 1.05 + Math.random() * 0.45 : 1.1 + Math.random() * 0.9;
+            e.fireCooldown =
+              e.kind === 'frigate' ? 1.1 + Math.random() * 0.5 : 1.15 + Math.random() * 0.95;
             const aimX = ship.x + 10 + (Math.random() - 0.5) * 20;
             const aimY = ship.y + (Math.random() - 0.5) * 18;
             const dx = aimX - e.x;
@@ -1472,8 +1672,11 @@
             this.muzzleFlashes.push({ x: originX, y: e.y, life: 0.1, color: '#fca5a5' });
           }
 
-          // Light cosmetic smoke on frigate near end of engagement
-          if (e.kind === 'frigate' && sk.timer > sk.engageDuration * 0.65) {
+          // Light cosmetic smoke on damaged frigate
+          const damagedFrigate =
+            e.kind === 'frigate' &&
+            (sk.timer > sk.engageDuration * 0.55 || (e.maxHp && e.hp < e.maxHp * 0.55));
+          if (damagedFrigate) {
             e.smokeTimer += dt;
             if (e.smokeTimer > 0.16) {
               e.smokeTimer = 0;
@@ -1489,24 +1692,36 @@
             }
           }
         } else {
-          // Retreat off-screen right
-          const retreatSpeed = e.kind === 'frigate' ? 42 : 82;
+          // Surviving raiders warp/thrust off-screen right
+          const retreatSpeed = e.retreatVx || (e.kind === 'frigate' ? 96 : 155);
           e.x += retreatSpeed * dt;
           e.y += e.retreatVy * dt;
-          if (e.x < this.bufW + 44 && e.y > -30 && e.y < this.bufH + 30) {
+          if (Math.random() < dt * 18) {
+            this.particles.push({
+              x: e.x - 4,
+              y: e.y,
+              vx: -42,
+              vy: (Math.random() - 0.5) * 8,
+              life: 0.18,
+              maxLife: 0.18,
+              color: Math.random() < 0.45 ? '#fef08a' : '#f97316',
+            });
+          }
+          if (e.x < this.bufW + 48 && e.y > -32 && e.y < this.bufH + 32) {
             anyOnScreen = true;
           }
         }
       }
 
-      // Mothership automated point-defense return fire during engagement
+      // Mothership automated hull point-defense cannon fire during engagement
       if (sk.phase === 'engage' && aliveEnemies.length > 0) {
         sk.mothershipFireCd -= dt;
         if (sk.mothershipFireCd <= 0) {
-          const fireRate = Math.max(0.24, 0.52 - this.shipState.armorTier * 0.06);
-          sk.mothershipFireCd = fireRate + Math.random() * 0.2;
+          const fireRate = Math.max(0.38, 0.62 - this.shipState.armorTier * 0.05);
+          sk.mothershipFireCd = fireRate + Math.random() * 0.24;
           const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
-          const mountY = Math.random() < 0.5 ? -8 : 8;
+          this.pdTarget = { x: target.x, y: target.y };
+          const mountY = target.y < ship.y ? -7 : target.y > ship.y ? 7 : Math.random() < 0.5 ? -7 : 7;
           const originX = ship.x + 18;
           const originY = ship.y + mountY;
           const dx = target.x - originX + (Math.random() - 0.5) * 10;
@@ -1535,6 +1750,7 @@
       }
 
       if (sk.phase === 'retreat' && !anyOnScreen) {
+        this.pdTarget = null;
         this.skirmish = null;
       }
     }
@@ -1676,7 +1892,16 @@
       for (let i = 0; i < this.launchedCraft.length; i++) {
         const c = this.launchedCraft[i];
         if (c.age < 0) continue;
-        this._renderMicroCraft(ctx, Math.round(c.x), Math.round(c.y), c.variant, 1);
+        const cx = Math.round(c.x);
+        const cy = Math.round(c.y);
+        if (c.vx > 125) {
+          const streakLen = Math.min(18, Math.round((c.vx - 110) / 14));
+          ctx.fillStyle = c.category === 'ground' ? '#f59e0b' : '#0ea5e9';
+          ctx.fillRect(cx - 4 - streakLen, cy, streakLen, 1);
+          ctx.fillStyle = c.category === 'ground' ? '#fef08a' : '#e0f2fe';
+          ctx.fillRect(cx - 4 - Math.ceil(streakLen * 0.5), cy, Math.ceil(streakLen * 0.5), 1);
+        }
+        this._renderMicroCraft(ctx, cx, cy, c.variant, 1);
       }
       for (let i = 0; i < this.returningCraft.length; i++) {
         const c = this.returningCraft[i];
@@ -1684,7 +1909,7 @@
         this._renderMicroCraft(ctx, Math.round(c.x), Math.round(c.y), c.variant, -1);
       }
 
-      // 9b. Active & Station-Keeping Escort Fighters
+      // 9b. Scrambled & Docking Defense Fighters (docked & hidden during peaceful drift)
       this._renderEscorts(ctx);
 
       // 9c. Cosmetic Skirmish Enemy Craft, Lasers, Explosions & Deflection Glints
@@ -1791,10 +2016,18 @@
 
       // Living enemy craft
       if (!this.skirmish) return;
+      const isRetreating = this.skirmish.phase === 'retreat';
       for (const e of this.skirmish.enemies) {
         if (e.destroyed) continue;
         const ex = Math.round(e.x);
         const ey = Math.round(e.y);
+        if (isRetreating) {
+          const streakLen = e.kind === 'frigate' ? 14 : 11;
+          ctx.fillStyle = '#fb7185';
+          ctx.fillRect(ex - streakLen - 4, ey, streakLen, 1);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(ex - Math.ceil(streakLen * 0.45) - 4, ey, Math.ceil(streakLen * 0.45), 1);
+        }
         if (e.kind === 'frigate') {
           this._renderEnemyFrigate(ctx, ex, ey, e.hitFlash > 0);
         } else {
@@ -1908,12 +2141,15 @@
     _renderEscorts(ctx) {
       for (let i = 0; i < this.escorts.length; i++) {
         const es = this.escorts[i];
+        // Remain hidden inside hangar bay until staggered launch release
+        if (es.state === 'launching' && es.launchDelay > 0) continue;
+
         const ex = Math.round(es.x);
         const ey = Math.round(es.y);
         this._renderMicroCraft(ctx, ex, ey, es.variant, es.facing);
 
-        // Crisp emerald/cyan combat transponder pixel when actively intercepting or strafing
-        if (es.state === 'intercept' || es.state === 'strafe') {
+        // Crisp emerald/cyan combat transponder pixel when actively scrambled
+        if (es.state === 'launching' || es.state === 'intercept' || es.state === 'strafe') {
           ctx.fillStyle = Math.floor(this.time * 16 + i) % 2 === 0 ? '#34d399' : '#2dd4bf';
           ctx.fillRect(ex, ey - 2, 1, 1);
         }
@@ -2215,9 +2451,34 @@
       r(9, -1, 4, 3, armorTier >= 3 ? '#22d3ee' : '#38bdf8');
       r(10 + pulse, 0, 2, 1, '#ffffff');
 
-      // Point-defense micro-turrets visible on forward flanks
+      // Point-defense micro-turrets on forward flanks (visibly track active raider targets)
       r(16, -7, 4, 2, '#94a3b8');
       r(16, 6, 4, 2, '#94a3b8');
+      if (this.pdTarget) {
+        const pdMounts = [
+          { ox: 18, oy: -7 },
+          { ox: 18, oy: 7 },
+        ];
+        for (const m of pdMounts) {
+          const tdx = this.pdTarget.x - (cx + m.ox);
+          const tdy = this.pdTarget.y - (cy + m.oy);
+          const tdist = Math.hypot(tdx, tdy) || 1;
+          const ux = tdx / tdist;
+          const uy = tdy / tdist;
+          // Active target-lock pip on turret housing
+          r(m.ox - 1, m.oy, 1, 1, pulse ? '#38bdf8' : '#e0f2fe');
+          // 3px swiveling cannon barrel tracking toward the raider
+          for (let step = 1; step <= 3; step++) {
+            ctx.fillStyle = step === 3 ? '#e0f2fe' : '#cbd5e1';
+            ctx.fillRect(
+              Math.round(cx + m.ox + ux * step),
+              Math.round(cy + m.oy + uy * step),
+              1,
+              1
+            );
+          }
+        }
+      }
 
       // Hull micro-windows & nav strobes
       r(-2, -1, 3, 1, '#7dd3fc');

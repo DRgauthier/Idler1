@@ -18,6 +18,7 @@
         explosion: 0,
         click: 0,
         scan: 0,
+        scramble: 0,
       };
 
       this._handleFirstGesture = this._handleFirstGesture.bind(this);
@@ -339,6 +340,42 @@
 
         osc.start(t0);
         osc.stop(t0 + n.dur + 0.015);
+      }
+    }
+
+    /**
+     * Hangar scramble launch cue when ready fighters launch to intercept incoming raiders.
+     */
+    playScramble() {
+      if (!this._canPlay()) return;
+      if (!this._throttle('scramble', 400)) return;
+
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const notes = [
+        { start: 0, dur: 0.06, f0: 420, f1: 660, peak: 0.13 },
+        { start: 0.075, dur: 0.07, f0: 620, f1: 980, peak: 0.15 },
+        { start: 0.16, dur: 0.11, f0: 880, f1: 1320, peak: 0.16 },
+      ];
+
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + n.start;
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.f0, t0);
+        osc.frequency.exponentialRampToValueAtTime(n.f1, t0 + n.dur);
+
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(n.peak, t0 + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t0 + n.dur);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+
+        osc.start(t0);
+        osc.stop(t0 + n.dur + 0.02);
       }
     }
 

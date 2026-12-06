@@ -850,7 +850,7 @@
             <span class="card-tag ground">Cap: ${cap} Units</span>
           </div>
           <ul class="manual-list">
-            <li><strong>Fighter Squadrons</strong> (<em>Recon Drone, Light Fighter, Heavy Bomber</em>): Dispatched on <strong>Space Operations</strong> for MAT, CRD &amp; LY. Idle ready fighters also scramble as live escort defenders during raider skirmishes.</li>
+            <li><strong>Fighter Squadrons</strong> (<em>Recon Drone, Light Fighter, Heavy Bomber</em>): Dispatched on <strong>Space Operations</strong> for MAT, CRD &amp; LY. Ready fighters remain docked inside ARK-09's hangar bays during peaceful transit and automatically scramble (2–4 craft) to intercept incoming raider wings before returning to dock.</li>
             <li><strong>Ground Walkers</strong> (<em>Scout Unit, Heavy Walker, Infiltration Drone</em>): Deployed on <strong>Ground &amp; Station Infiltrations</strong> to secure CRD &amp; rare AI Core Fragments.</li>
             <li><strong>Drone Fabricators:</strong> Remain aboard ARK-09 to passively print Materials. Upgrade <strong>Hangar Bays</strong> (+8 cap/tier) to expand capacity and unlock T2 Heavy Bombers &amp; Infiltration Drones.</li>
           </ul>

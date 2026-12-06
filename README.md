@@ -60,4 +60,11 @@ Runs on `http://localhost:3002` by default (override via `PORT`). Compatible wit
   - Persistent top-HUD button opening a responsive retro modal with three views: **Field Manual / Wiki** (economy, squadrons, risk %, offline catch-up), **Lore Archive** (grouped decrypted signals & active buff readout), and **Return to Hub** (`https://rgfamily.app`).
   - Safe-area aware layout (`viewport-fit=cover`, 44px+ touch targets) across iPhone, iPad, and desktop viewports.
 
-
+### Milestone 3.5 — Hangar Docking & Encounter Pacing
+- **Docked Hangar State (`public/js/pixelRenderer.js`)**:
+  - Idle/ready fighters remain docked inside the mothership's hangar bays during peaceful drift (clean space canvas with no hovering escort sprites around the hull).
+  - Dispatched expeditions trigger a quick bay-release launch animation where craft emerge from the hangar bays and ignite high-thrust warp streaks off-screen.
+- **Encounter Pacing & Dynamic Scramble Sequence (`public/js/pixelRenderer.js`, `public/js/sound.js`)**:
+  - Ambient raider spawns are paced every **90–150 seconds** instead of rapid succession, and raider wings feature increased durability and sweeping strafing patterns so skirmishes last **~12–18 seconds**.
+  - When raiders enter the sector and docked fighters are available (`fighterSquadrons.ready > 0`), **2–4 available fighters** scramble directly out of the mothership's hangar bays, accelerate into dogfight strafing runs, and turn back to dock cleanly into the hangar bays once raiders are destroyed or warp out.
+  - When `0` fighters are ready (all deployed on missions), only the mothership's hull point-defense cannons track and fire.
