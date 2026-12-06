@@ -3,9 +3,9 @@
   'use strict';
 
   const TAB_META = {
-    missions: { title: 'Missions', subtitle: 'Dispatch autonomous fighter & boarding squadrons' },
-    hangar: { title: 'Hangar & Fab', subtitle: 'Fabricate autonomous drones, fighters & mechs' },
-    upgrades: { title: 'Ship Upgrades', subtitle: 'Refit mothership hull modules & fleet firmware' },
+    missions: { title: 'Missions', subtitle: 'Space Operations & Ground/Station Infiltrations' },
+    hangar: { title: 'Hangar & Fab', subtitle: 'Manufacture Drone Fabricators, Fighters & Walkers' },
+    upgrades: { title: 'Ship Upgrades', subtitle: 'Refit Mothership Hull Modules & Fleet Firmware' },
     log: { title: 'AI Ship Log', subtitle: 'ARK-09 navigation & autonomous fleet telemetry' },
   };
 
@@ -16,12 +16,24 @@
     asteroids: 'Shattered Belt',
   };
 
+  const RISK_LABELS = {
+    low: 'Low Risk',
+    moderate: 'Mod Risk',
+    elevated: 'Elevated',
+    high: 'High Risk',
+  };
+
+  const FIGHTER_IDS = ['reconDrone', 'lightFighter', 'heavyBomber'];
+  const WALKER_IDS = ['scoutUnit', 'heavyWalker', 'infiltrationDrone'];
+
   const appState = {
     player: null,
     state: null,
     catalog: null,
     serverOffsetMs: 0,
     activeTab: 'missions',
+    missionFilter: 'all',
+    hangarFilter: 'all',
     drawerOpen: true,
     devOpen: false,
     syncInFlight: false,
@@ -31,7 +43,6 @@
 
   const mobileMq = window.matchMedia('(max-width: 959px), (orientation: portrait)');
 
-  // DOM References
   const el = {
     canvas: document.getElementById('space-canvas'),
     shipName: document.getElementById('ship-name'),
@@ -42,6 +53,7 @@
     rateMaterials: document.getElementById('rate-materials'),
     resCredits: document.getElementById('res-credits'),
     rateCredits: document.getElementById('rate-credits'),
+    resCores: document.getElementById('res-cores'),
     playerIdentity: document.getElementById('player-identity'),
 
     btnToggleDev: document.getElementById('btn-toggle-dev'),
@@ -70,12 +82,14 @@
 
     toastContainer: document.getElementById('toast-container'),
 
+    devTierPresets: document.getElementById('dev-tier-presets'),
     devArmor: document.getElementById('dev-armor'),
+    devHangar: document.getElementById('dev-hangar'),
     devEngine: document.getElementById('dev-engine'),
     devSensor: document.getElementById('dev-sensor'),
-    devHangar: document.getElementById('dev-hangar'),
-    devMaxShip: document.getElementById('dev-max-ship'),
-    devMinShip: document.getElementById('dev-min-ship'),
+    devTriggerSkirmish: document.getElementById('dev-trigger-skirmish'),
+    devTestLaunch: document.getElementById('dev-test-launch'),
+    devTestDock: document.getElementById('dev-test-dock'),
     devPingScan: document.getElementById('dev-ping-scan'),
     devEnvButtons: document.getElementById('dev-env-buttons'),
     devToggleAutoCycle: document.getElementById('dev-toggle-autocycle'),
@@ -87,7 +101,7 @@
   const renderer = new PixelSpaceRenderer(el.canvas);
 
   // =========================================================
-  // Utility Helpers
+  // Utility & Economy Calculations (mirrors lib/gameEngine.js)
   // =========================================================
   function nowSynced() {
     return Date.now() + appState.serverOffsetMs;
@@ -127,15 +141,23 @@
     el.toastContainer.appendChild(node);
     window.setTimeout(() => {
       node.remove();
-    }, 2600);
+    }, 2800);
+  }
+
+  function getFabricationSpeedMultiplier(state) {
+    const hangarBonus = 1 + (state.mothership.hangarTier - 1) * 0.15;
+    const forgeBonus = 1 + ((state.tech?.coreFabricationTech || 1) - 1) * 0.1;
+    return hangarBonus * forgeBonus;
   }
 
   function getPassiveRates(state) {
+    const forgeYieldMult = 1 + ((state.tech?.coreFabricationTech || 1) - 1) * 0.2;
     const matPerSec =
-      (state.fleet.salvageDrones || 0) * 0.6 + (state.mothership.armorTier - 1) * 0.25;
-    const crdPerSec =
-      (state.fleet.crewModules || 0) * 0.4 + (state.mothership.sensorTier - 1) * 0.2;
-    const lyPerHour = 18 * state.mothership.engineTier;
+      0.2 +
+      (state.fleet?.droneFabricator || 0) * 0.8 * forgeYieldMult +
+      (state.mothership.armorTier - 1) * 0.3;
+    const crdPerSec = 0.15 + (state.mothership.sensorTier - 1) * 0.25;
+    const lyPerHour = 20 * state.mothership.engineTier;
     return { matPerSec, crdPerSec, lyPerHour };
   }
 
@@ -145,6 +167,7 @@
     return {
       materials: state.resources.materials + rates.matPerSec * elapsedSec,
       credits: state.resources.credits + rates.crdPerSec * elapsedSec,
+      aiCores: state.resources.aiCores || 0,
       distanceTraveledLy: Math.min(
         state.mothership.distanceTotalLy,
         state.mothership.distanceTraveledLy + (rates.lyPerHour / 3600) * elapsedSec
@@ -154,12 +177,12 @@
   }
 
   function getFleetCapacity(state) {
-    return 10 + (state.mothership.hangarTier - 1) * 6;
+    return 12 + (state.mothership.hangarTier - 1) * 8;
   }
 
   function getTotalFleetCount(state) {
-    const f = state.fleet;
-    return (f.salvageDrones || 0) + (f.crewModules || 0) + (f.interceptors || 0) + (f.automatons || 0);
+    const f = state.fleet || {};
+    return Object.values(f).reduce((acc, v) => acc + (Number(v) || 0), 0);
   }
 
   function getMaxActiveMissions(state) {
@@ -167,11 +190,29 @@
   }
 
   function getAssignedCounts(state) {
-    const assigned = { interceptors: 0, automatons: 0 };
+    const assigned = {};
+    for (const id of Object.keys(appState.catalog?.units || {})) {
+      assigned[id] = 0;
+    }
     for (const m of state.activeMissions || []) {
-      if (assigned[m.unitType] !== undefined) assigned[m.unitType] += m.unitCount || 0;
+      for (const req of m.requirements || []) {
+        if (assigned[req.unitType] !== undefined) {
+          assigned[req.unitType] += Number(req.count) || 0;
+        }
+      }
     }
     return assigned;
+  }
+
+  function getGroupReadiness(state, assigned, ids) {
+    let ready = 0;
+    let total = 0;
+    for (const id of ids) {
+      const owned = state.fleet?.[id] || 0;
+      total += owned;
+      ready += Math.max(0, owned - (assigned[id] || 0));
+    }
+    return { ready, total };
   }
 
   function getTechUpgradeCost(techDef, currentTier) {
@@ -180,23 +221,71 @@
     return {
       materials: Math.round(techDef.baseCost.materials * mult),
       credits: Math.round(techDef.baseCost.credits * mult),
+      aiCores: Math.max(1, Math.round(techDef.baseCost.aiCores * Math.pow(1.6, currentTier - 1))),
     };
   }
 
   function computeMissionPreview(state, mDef) {
     const engineReduction = Math.max(0.55, 1 - (state.mothership.engineTier - 1) * 0.1);
-    const durationMs = Math.max(8000, Math.round(mDef.durationMs * engineReduction));
+    const durationMs = Math.max(10000, Math.round(mDef.durationMs * engineReduction));
+
     const sensorMult = 1 + (state.mothership.sensorTier - 1) * 0.18;
-    const categoryMult =
-      mDef.category === 'space'
-        ? 1 + ((state.tech.interceptorTech || 1) - 1) * 0.2
-        : 1 + ((state.tech.automatonTech || 1) - 1) * 0.2 + (state.mothership.armorTier - 1) * 0.12;
+    const techTier =
+      mDef.category === 'space' ? state.tech?.fighterTech || 1 : state.tech?.walkerTech || 1;
+    const categoryMult = 1 + (techTier - 1) * 0.2;
+
+    const successBonus =
+      (state.mothership.armorTier - 1) * 0.03 +
+      (state.mothership.sensorTier - 1) * 0.02 +
+      (techTier - 1) * 0.025;
+    const successChance = Math.min(0.98, Math.max(0.5, mDef.baseSuccessRate + successBonus));
+
+    const baseCores = Number(mDef.baseRewards.aiCores) || 0;
+    const coreBonus = baseCores > 0 ? Math.floor((state.mothership.sensorTier - 1) * 0.5) : 0;
+
     return {
       durationMs,
-      materials: Math.round(mDef.baseRewards.materials * sensorMult * categoryMult),
-      credits: Math.round(mDef.baseRewards.credits * sensorMult * categoryMult),
-      distanceLy: Math.round(mDef.baseRewards.distanceLy * (1 + (state.mothership.sensorTier - 1) * 0.1)),
+      successPct: Math.round(successChance * 100),
+      materials: Math.round((mDef.baseRewards.materials || 0) * sensorMult * categoryMult),
+      credits: Math.round((mDef.baseRewards.credits || 0) * sensorMult * categoryMult),
+      aiCores: baseCores + coreBonus,
+      distanceLy: Math.round(
+        (mDef.baseRewards.distanceLy || 0) * (1 + (state.mothership.sensorTier - 1) * 0.1)
+      ),
     };
+  }
+
+  function expandUnitTypesFromRequirements(requirements, category) {
+    if (category === 'ground') return ['ground', 'ground', 'ground'];
+    const types = [];
+    for (const req of requirements || []) {
+      for (let i = 0; i < (req.count || 1); i++) {
+        types.push(req.unitType);
+      }
+    }
+    return types;
+  }
+
+  function handleLiveRecapEffects(recap) {
+    if (!recap) return;
+    if (Array.isArray(recap.completedMissions) && recap.completedMissions.length > 0) {
+      for (const m of recap.completedMissions) {
+        const unitTypes = expandUnitTypesFromRequirements(m.requirements, m.category);
+        renderer.spawnSquadronReturn(m.category, m.unitCount || unitTypes.length || 2, unitTypes);
+      }
+      const first = recap.completedMissions[0];
+      const tag =
+        first.outcome === 'critical'
+          ? 'Bonus Haul'
+          : first.outcome === 'contested'
+            ? 'Contested Recall'
+            : 'Mission Complete';
+      const extra =
+        recap.completedMissions.length > 1 ? ` (+${recap.completedMissions.length - 1} more)` : '';
+      showToast(`${tag}: ${first.title}${extra}`);
+    } else if (recap.totalFabricated > 0) {
+      showToast(`Fabricated ${recap.totalFabricated} autonomous unit(s).`);
+    }
   }
 
   // =========================================================
@@ -224,6 +313,14 @@
 
       if (data.offlineRecap) {
         showWelcomeRecap(data.offlineRecap);
+        if (data.offlineRecap.completedMissions?.length > 0) {
+          const first = data.offlineRecap.completedMissions[0];
+          renderer.spawnSquadronReturn(
+            first.category,
+            Math.min(3, first.unitCount || 2),
+            expandUnitTypesFromRequirements(first.requirements, first.category)
+          );
+        }
       }
     } catch (err) {
       el.playerIdentity.textContent = 'auth error';
@@ -251,6 +348,9 @@
         syncRendererFromState(false);
         renderAll();
       }
+      if (data.recap) {
+        handleLiveRecapEffects(data.recap);
+      }
       if (!res.ok || !data.ok) {
         showToast(data.error || 'Command rejected.', true);
         return null;
@@ -261,6 +361,15 @@
       }
       if (data.offlineRecap) {
         showWelcomeRecap(data.offlineRecap);
+        if (data.offlineRecap.completedMissions?.length > 0) {
+          for (const m of data.offlineRecap.completedMissions.slice(0, 2)) {
+            renderer.spawnSquadronReturn(
+              m.category,
+              m.unitCount || 2,
+              expandUnitTypesFromRequirements(m.requirements, m.category)
+            );
+          }
+        }
       }
       return data;
     } catch (err) {
@@ -288,13 +397,7 @@
         appState.lastSyncAt = Date.now();
         syncRendererFromState(false);
         renderAll();
-
-        if (data.recap?.completedMissions?.length > 0) {
-          const first = data.recap.completedMissions[0];
-          showToast(`Mission complete: ${first.title}`);
-        } else if (data.recap?.totalFabricated > 0) {
-          showToast(`Fabricated ${data.recap.totalFabricated} autonomous unit(s).`);
-        }
+        handleLiveRecapEffects(data.recap);
       }
     } catch {
       // Silent retry on next interval
@@ -312,19 +415,34 @@
 
     const pills = [];
     if (recap.materialsGained > 0) {
-      pills.push(`<span class="recap-pill"><strong class="meta-highlight-mat">+${formatInt(recap.materialsGained)}</strong> MAT</span>`);
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-mat">+${formatInt(recap.materialsGained)}</strong> MAT</span>`
+      );
     }
     if (recap.creditsGained > 0) {
-      pills.push(`<span class="recap-pill"><strong class="meta-highlight-crd">+${formatInt(recap.creditsGained)}</strong> CRD</span>`);
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-crd">+${formatInt(recap.creditsGained)}</strong> CRD</span>`
+      );
+    }
+    if (recap.aiCoresGained > 0) {
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-core">+${formatInt(recap.aiCoresGained)}</strong> CORE</span>`
+      );
     }
     if (recap.distanceGained >= 0.5) {
-      pills.push(`<span class="recap-pill"><strong class="meta-highlight-ly">-${recap.distanceGained.toFixed(1)}</strong> LY</span>`);
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-ly">-${recap.distanceGained.toFixed(1)}</strong> LY</span>`
+      );
     }
     if (recap.completedMissions?.length > 0) {
-      pills.push(`<span class="recap-pill"><strong>${recap.completedMissions.length}</strong> Mission(s) Done</span>`);
+      pills.push(
+        `<span class="recap-pill"><strong>${recap.completedMissions.length}</strong> Mission(s) Resolved</span>`
+      );
     }
     if (recap.totalFabricated > 0) {
-      pills.push(`<span class="recap-pill"><strong>${recap.totalFabricated}</strong> Unit(s) Fabricated</span>`);
+      pills.push(
+        `<span class="recap-pill"><strong>${recap.totalFabricated}</strong> Unit(s) Built</span>`
+      );
     }
     if (pills.length === 0) {
       pills.push(`<span class="recap-pill">Autonomous bay systems held steady.</span>`);
@@ -343,13 +461,15 @@
 
     const activeSpaceMissions = (s.activeMissions || []).filter((m) => m.category === 'space').length;
     const activeGroundMissions = (s.activeMissions || []).filter((m) => m.category === 'ground').length;
+    const fighterCount = FIGHTER_IDS.reduce((acc, id) => acc + (s.fleet?.[id] || 0), 0);
 
     renderer.setShipState({
       armorTier: s.mothership.armorTier,
       engineTier: s.mothership.engineTier,
       sensorTier: s.mothership.sensorTier,
       hangarTier: s.mothership.hangarTier,
-      salvageDrones: s.fleet.salvageDrones,
+      droneFabricators: s.fleet?.droneFabricator || 0,
+      fighterCount,
       activeSpaceMissions,
       activeGroundMissions,
     });
@@ -369,25 +489,22 @@
     el.btnToggleDesktopHud.classList.toggle('active', appState.drawerOpen);
     el.btnToggleDesktopHud.setAttribute('aria-expanded', String(appState.drawerOpen));
 
-    // Update mobile tab active state (no active highlight when drawer is collapsed on mobile)
     document.querySelectorAll('.mobile-tab-btn').forEach((btn) => {
       const isSelected = appState.drawerOpen && btn.dataset.tab === appState.activeTab;
       btn.classList.toggle('active', isSelected);
       btn.setAttribute('aria-selected', String(isSelected));
     });
 
-    // Update desktop tab active state
     document.querySelectorAll('.desktop-tabs .tab-btn').forEach((btn) => {
       const isSelected = btn.dataset.tab === appState.activeTab;
       btn.classList.toggle('active', isSelected);
       btn.setAttribute('aria-selected', String(isSelected));
     });
 
-    // Shift mothership center so it stays cleanly framed in the unobstructed canvas area
     if (isMobile) {
       renderer.setShipAnchor(0.5, appState.drawerOpen ? 0.27 : 0.49);
     } else {
-      const anchorX = appState.drawerOpen ? 0.36 : 0.5;
+      const anchorX = appState.drawerOpen ? 0.35 : 0.5;
       const anchorY = appState.devOpen ? 0.34 : 0.5;
       renderer.setShipAnchor(anchorX, anchorY);
     }
@@ -397,7 +514,6 @@
     if (!TAB_META[tabId]) return;
 
     if (fromMobileBar && appState.drawerOpen && appState.activeTab === tabId) {
-      // Tapping the already-open mobile tab smoothly collapses the sheet
       appState.drawerOpen = false;
       updateDrawerLayout();
       return;
@@ -448,6 +564,7 @@
     el.rateMaterials.textContent = `+${live.rates.matPerSec.toFixed(1)}/s`;
     el.resCredits.textContent = formatInt(live.credits);
     el.rateCredits.textContent = `+${live.rates.crdPerSec.toFixed(1)}/s`;
+    el.resCores.textContent = formatInt(live.aiCores);
 
     const remainingLy = Math.max(0, s.mothership.distanceTotalLy - live.distanceTraveledLy);
     const pct = Math.min(100, (live.distanceTraveledLy / s.mothership.distanceTotalLy) * 100);
@@ -470,24 +587,40 @@
     }
   }
 
+  function renderRewardsRow(rewards) {
+    const parts = [];
+    if (rewards.materials > 0) {
+      parts.push(`<span class="meta-highlight-mat">+${rewards.materials} MAT</span>`);
+    }
+    if (rewards.credits > 0) {
+      parts.push(`<span class="meta-highlight-crd">+${rewards.credits} CRD</span>`);
+    }
+    if (rewards.aiCores > 0) {
+      parts.push(`<span class="meta-highlight-core">+${rewards.aiCores} CORE</span>`);
+    }
+    if (rewards.distanceLy > 0) {
+      parts.push(`<span class="meta-highlight-ly">-${rewards.distanceLy} LY</span>`);
+    }
+    return parts.join('');
+  }
+
   function renderMissionsPanel() {
     const s = appState.state;
     const now = nowSynced();
     const maxSlots = getMaxActiveMissions(s);
     const assigned = getAssignedCounts(s);
-
-    const readyInterceptors = (s.fleet.interceptors || 0) - assigned.interceptors;
-    const readyAutomatons = (s.fleet.automatons || 0) - assigned.automatons;
+    const fighters = getGroupReadiness(s, assigned, FIGHTER_IDS);
+    const walkers = getGroupReadiness(s, assigned, WALKER_IDS);
 
     let html = `
       <div class="fleet-summary-grid">
         <div class="stat-tile">
-          <span class="stat-tile-label">Viper-X Ready</span>
-          <span class="stat-tile-value">${readyInterceptors} / ${s.fleet.interceptors}</span>
+          <span class="stat-tile-label">Fighter Squadrons</span>
+          <span class="stat-tile-value">${fighters.ready} / ${fighters.total} Ready</span>
         </div>
         <div class="stat-tile">
-          <span class="stat-tile-label">Aegis-7 Ready</span>
-          <span class="stat-tile-value">${readyAutomatons} / ${s.fleet.automatons}</span>
+          <span class="stat-tile-label">Ground Walkers</span>
+          <span class="stat-tile-value">${walkers.ready} / ${walkers.total} Ready</span>
         </div>
       </div>
       <div class="section-kicker">
@@ -497,75 +630,105 @@
     `;
 
     if (s.activeMissions.length === 0) {
-      html += `<div class="empty-state">No squadrons deployed. Dispatch space fighters or boarding mechs below.</div>`;
+      html += `<div class="empty-state">No squadrons deployed. Dispatch Space Ops or Ground Infiltrations below.</div>`;
     } else {
       for (const m of s.activeMissions) {
         const remaining = Math.max(0, m.endsAt - now);
         const pct = Math.min(100, Math.max(0, ((m.durationMs - remaining) / m.durationMs) * 100));
+        const riskKey = m.riskLevel || 'low';
         html += `
           <article class="card active-task" data-live-mission="${escapeHtml(m.id)}">
             <div class="card-top">
               <h3 class="card-title">${escapeHtml(m.title)}</h3>
-              <span class="card-tag ${m.category}">${m.category === 'space' ? 'Space' : 'Boarding'}</span>
+              <div class="card-badges">
+                <span class="risk-badge risk-${escapeHtml(riskKey)}">${Math.round((m.successChance || 0.9) * 100)}%</span>
+                <span class="card-tag ${escapeHtml(m.category)}">${m.category === 'space' ? 'Space Op' : 'Infiltration'}</span>
+              </div>
             </div>
             <div class="progress-track">
-              <div class="progress-fill ${m.category === 'ground' ? 'amber' : ''}" data-mission-bar="${escapeHtml(m.id)}" style="width: ${pct.toFixed(1)}%"></div>
+              <div class="progress-fill ${m.category === 'ground' ? 'emerald' : ''}" data-mission-bar="${escapeHtml(m.id)}" style="width: ${pct.toFixed(1)}%"></div>
             </div>
             <div class="meta-row">
               <span data-mission-timer="${escapeHtml(m.id)}">${formatDuration(remaining)} remaining</span>
-              <span class="meta-highlight-mat">+${m.rewards.materials} MAT</span>
-              <span class="meta-highlight-crd">+${m.rewards.credits} CRD</span>
-              <span class="meta-highlight-ly">-${m.rewards.distanceLy} LY</span>
+              ${renderRewardsRow(m.rewards || {})}
             </div>
           </article>
         `;
       }
     }
 
-    html += `<div class="section-kicker"><span>Available Contracts</span><span>Auto-Machine Fleet</span></div>`;
+    html += `
+      <div class="section-kicker">
+        <span>Operation Categories</span>
+        <span>Select &amp; Dispatch</span>
+      </div>
+      <div class="filter-bar" role="group" aria-label="Mission Category Filter">
+        <button class="filter-pill ${appState.missionFilter === 'all' ? 'active' : ''}" type="button" data-mission-filter="all">All Ops</button>
+        <button class="filter-pill ${appState.missionFilter === 'space' ? 'active' : ''}" type="button" data-mission-filter="space">Space Ops</button>
+        <button class="filter-pill ${appState.missionFilter === 'ground' ? 'active' : ''}" type="button" data-mission-filter="ground">Infiltrations</button>
+      </div>
+    `;
 
-    for (const mDef of appState.catalog.missions) {
+    const visibleMissions = appState.catalog.missions.filter(
+      (m) => appState.missionFilter === 'all' || m.category === appState.missionFilter
+    );
+
+    for (const mDef of visibleMissions) {
       const preview = computeMissionPreview(s, mDef);
-      const unitReady = mDef.unitType === 'interceptors' ? readyInterceptors : readyAutomatons;
-      const unitName = appState.catalog.units[mDef.unitType]?.name || mDef.unitType;
+      const reqChips = [];
+      let unitsSatisfied = true;
+      let missingUnitMsg = '';
+
+      for (const req of mDef.requirements) {
+        const owned = s.fleet?.[req.unitType] || 0;
+        const ready = Math.max(0, owned - (assigned[req.unitType] || 0));
+        const ok = ready >= req.count;
+        const uName = appState.catalog.units[req.unitType]?.name || req.unitType;
+        if (!ok && unitsSatisfied) {
+          unitsSatisfied = false;
+          missingUnitMsg = `Need ${req.count} ${uName}`;
+        }
+        reqChips.push(
+          `<span class="req-chip ${ok ? 'req-ok' : 'req-short'}">${ready}/${req.count} ${escapeHtml(uName)}</span>`
+        );
+      }
 
       let lockReason = '';
       if (mDef.req.sensorTier && s.mothership.sensorTier < mDef.req.sensorTier) {
-        lockReason = `Requires Sensors T${mDef.req.sensorTier}`;
+        lockReason = `Sensors T${mDef.req.sensorTier}`;
       } else if (mDef.req.hangarTier && s.mothership.hangarTier < mDef.req.hangarTier) {
-        lockReason = `Requires Hangar T${mDef.req.hangarTier}`;
+        lockReason = `Hangar T${mDef.req.hangarTier}`;
       } else if (mDef.req.armorTier && s.mothership.armorTier < mDef.req.armorTier) {
-        lockReason = `Requires Armor T${mDef.req.armorTier}`;
+        lockReason = `Armor T${mDef.req.armorTier}`;
       } else if (s.activeMissions.length >= maxSlots) {
         lockReason = 'Slots Full';
-      } else if (unitReady < mDef.unitCount) {
-        lockReason = `Need ${mDef.unitCount} Ready`;
+      } else if (!unitsSatisfied) {
+        lockReason = missingUnitMsg;
       }
 
+      const riskLabel = RISK_LABELS[mDef.riskLevel] || 'Low Risk';
       html += `
         <article class="card">
           <div class="card-top">
             <h3 class="card-title">${escapeHtml(mDef.title)}</h3>
-            <span class="card-tag ${mDef.category}">${mDef.category === 'space' ? 'Space Escort' : 'Boarding'}</span>
+            <div class="card-badges">
+              <span class="risk-badge risk-${escapeHtml(mDef.riskLevel)}">${escapeHtml(riskLabel)} · ${preview.successPct}%</span>
+              <span class="card-tag ${escapeHtml(mDef.category)}">${escapeHtml(mDef.opType || mDef.category)}</span>
+            </div>
           </div>
           <p class="card-desc">${escapeHtml(mDef.description)}</p>
+          <div class="req-list">${reqChips.join('')}</div>
           <div class="meta-row">
-            <span>Req: ${mDef.unitCount}x ${escapeHtml(unitName)}</span>
-            <span>Time: ${formatDuration(preview.durationMs)}</span>
+            <span>Duration: ${formatDuration(preview.durationMs)}</span>
+            ${renderRewardsRow(preview)}
           </div>
           <div class="card-footer">
-            <div class="meta-row">
-              <span class="meta-highlight-mat">+${preview.materials} MAT</span>
-              <span class="meta-highlight-crd">+${preview.credits} CRD</span>
-              <span class="meta-highlight-ly">-${preview.distanceLy} LY</span>
-            </div>
+            <span class="meta-row">${mDef.category === 'space' ? 'Fighter Squadron Op' : 'Ground Walker Infiltration'}</span>
             <button
               class="btn-primary"
               type="button"
               data-action="dispatch"
               data-mission-id="${escapeHtml(mDef.id)}"
-              data-category="${escapeHtml(mDef.category)}"
-              data-unit-count="${mDef.unitCount}"
               ${lockReason ? 'disabled' : ''}
             >
               ${lockReason ? escapeHtml(lockReason) : 'Dispatch'}
@@ -582,28 +745,41 @@
     const s = appState.state;
     const live = getLiveEstimate(s);
     const now = nowSynced();
+    const assigned = getAssignedCounts(s);
     const usedCap = getTotalFleetCount(s) + s.fabricationQueue.length;
     const maxCap = getFleetCapacity(s);
+    const capPct = Math.min(100, (usedCap / Math.max(1, maxCap)) * 100);
+    const speedMult = getFabricationSpeedMultiplier(s);
+    const maxQueue = appState.catalog.maxFabQueue || 8;
 
     let html = `
+      <div class="capacity-box">
+        <div class="capacity-header">
+          <span>Hangar Bay Capacity (T${s.mothership.hangarTier})</span>
+          <strong>${usedCap} / ${maxCap} Units</strong>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill ${capPct >= 95 ? 'amber' : ''}" style="width: ${capPct.toFixed(1)}%"></div>
+        </div>
+      </div>
       <div class="fleet-summary-grid">
         <div class="stat-tile">
-          <span class="stat-tile-label">Hangar Capacity</span>
-          <span class="stat-tile-value">${usedCap} / ${maxCap} Units</span>
+          <span class="stat-tile-label">Passive Alloy Yield</span>
+          <span class="stat-tile-value">+${live.rates.matPerSec.toFixed(1)} MAT/s</span>
         </div>
         <div class="stat-tile">
-          <span class="stat-tile-label">Cruise Velocity</span>
-          <span class="stat-tile-value">${live.rates.lyPerHour} LY/hr</span>
+          <span class="stat-tile-label">Fab Speed / Cruise</span>
+          <span class="stat-tile-value">${speedMult.toFixed(2)}x · ${live.rates.lyPerHour} LY/h</span>
         </div>
       </div>
       <div class="section-kicker">
         <span>Fabrication Queue</span>
-        <span>${s.fabricationQueue.length} / 6 Queued</span>
+        <span>${s.fabricationQueue.length} / ${maxQueue} Queued</span>
       </div>
     `;
 
     if (s.fabricationQueue.length === 0) {
-      html += `<div class="empty-state">Fabrication bays idle. Queue worker drones or combat machines below.</div>`;
+      html += `<div class="empty-state">Fabrication bays idle. Manufacture Drone Fabricators, Fighters, or Ground Walkers using Materials.</div>`;
     } else {
       s.fabricationQueue.forEach((item, index) => {
         const isCurrent = index === 0;
@@ -622,47 +798,90 @@
                 ? `<div class="progress-track"><div class="progress-fill amber" data-fab-bar="${escapeHtml(item.id)}" style="width: ${pct.toFixed(1)}%"></div></div>`
                 : ''
             }
-            <div class="meta-row">
-              <span data-fab-timer="${escapeHtml(item.id)}">${isCurrent ? `${formatDuration(remaining)} remaining` : `Est. ${formatDuration(item.durationMs)}`}</span>
+            <div class="card-footer">
+              <span class="meta-row" data-fab-timer="${escapeHtml(item.id)}">${
+                isCurrent ? `${formatDuration(remaining)} remaining` : `Est. ${formatDuration(item.durationMs)}`
+              }</span>
+              <button
+                class="btn-cancel-mini"
+                type="button"
+                data-action="cancel-fab"
+                data-item-id="${escapeHtml(item.id)}"
+              >
+                Cancel
+              </button>
             </div>
           </article>
         `;
       });
     }
 
-    html += `<div class="section-kicker"><span>Autonomous Blueprints</span><span>Machine Fleet</span></div>`;
+    html += `
+      <div class="section-kicker">
+        <span>Autonomous Blueprints</span>
+        <span>Craft with Materials</span>
+      </div>
+      <div class="filter-bar" role="group" aria-label="Unit Blueprint Filter">
+        <button class="filter-pill ${appState.hangarFilter === 'all' ? 'active' : ''}" type="button" data-hangar-filter="all">All</button>
+        <button class="filter-pill ${appState.hangarFilter === 'fabricator' ? 'active' : ''}" type="button" data-hangar-filter="fabricator">Fabricators</button>
+        <button class="filter-pill ${appState.hangarFilter === 'fighter' ? 'active' : ''}" type="button" data-hangar-filter="fighter">Fighters</button>
+        <button class="filter-pill ${appState.hangarFilter === 'walker' ? 'active' : ''}" type="button" data-hangar-filter="walker">Walkers</button>
+      </div>
+    `;
 
-    for (const unitDef of Object.values(appState.catalog.units)) {
-      const owned = s.fleet[unitDef.id] || 0;
-      const canAfford =
-        live.materials >= unitDef.cost.materials && live.credits >= unitDef.cost.credits;
+    const allUnits = Object.values(appState.catalog.units).filter(
+      (u) => appState.hangarFilter === 'all' || u.group === appState.hangarFilter
+    );
+
+    for (const unitDef of allUnits) {
+      const owned = s.fleet?.[unitDef.id] || 0;
+      const busy = assigned[unitDef.id] || 0;
+      const ready = Math.max(0, owned - busy);
+      const buildMs = Math.max(4000, Math.round(unitDef.buildMs / speedMult));
+      const matCost = unitDef.cost.materials || 0;
+
+      const hangarLocked = unitDef.req?.hangarTier && s.mothership.hangarTier < unitDef.req.hangarTier;
       const capFull = usedCap >= maxCap;
-      const queueFull = s.fabricationQueue.length >= 6;
-      const disabledReason = capFull
-        ? 'Bay Full'
-        : queueFull
-          ? 'Queue Full'
-          : !canAfford
-            ? 'Need Res'
-            : '';
+      const queueFull = s.fabricationQueue.length >= maxQueue;
+      const canAfford = live.materials >= matCost;
+
+      const disabledReason = hangarLocked
+        ? `Hangar T${unitDef.req.hangarTier}`
+        : capFull
+          ? 'Bay Full'
+          : queueFull
+            ? 'Queue Full'
+            : !canAfford
+              ? 'Need MAT'
+              : '';
+
+      const groupTagClass =
+        unitDef.group === 'fighter' ? 'space' : unitDef.group === 'walker' ? 'ground' : '';
 
       html += `
         <article class="card">
           <div class="card-top">
             <h3 class="card-title">${escapeHtml(unitDef.name)}</h3>
-            <span class="card-tag">Owned: ${owned}</span>
+            <div class="card-badges">
+              <span class="card-tag ${groupTagClass}">${escapeHtml(unitDef.role)}</span>
+              <span class="card-tag">${
+                unitDef.group === 'fabricator' ? `Active: ${owned}` : `Ready: ${ready}/${owned}`
+              }</span>
+            </div>
           </div>
           <p class="card-desc">${escapeHtml(unitDef.description)}</p>
           <div class="card-footer">
             <div class="meta-row">
-              <span class="meta-highlight-mat">${unitDef.cost.materials} MAT</span>
-              <span class="meta-highlight-crd">${unitDef.cost.credits} CRD</span>
+              <span class="meta-highlight-mat">${matCost} MAT</span>
+              <span>Build: ${formatDuration(buildMs)}</span>
             </div>
             <button
               class="btn-primary"
               type="button"
               data-action="fabricate"
               data-unit-type="${escapeHtml(unitDef.id)}"
+              data-cost-mat="${matCost}"
+              data-hard-lock="${hangarLocked || capFull || queueFull ? '1' : '0'}"
               ${disabledReason ? 'disabled' : ''}
             >
               ${disabledReason ? escapeHtml(disabledReason) : 'Fabricate'}
@@ -675,6 +894,14 @@
     el.panelHangar.innerHTML = html;
   }
 
+  function renderCostRow(cost) {
+    const parts = [];
+    if (cost.materials > 0) parts.push(`<span class="meta-highlight-mat">${cost.materials} MAT</span>`);
+    if (cost.credits > 0) parts.push(`<span class="meta-highlight-crd">${cost.credits} CRD</span>`);
+    if (cost.aiCores > 0) parts.push(`<span class="meta-highlight-core">${cost.aiCores} CORE</span>`);
+    return parts.join('');
+  }
+
   function renderUpgradesPanel() {
     const s = appState.state;
     const live = getLiveEstimate(s);
@@ -685,7 +912,11 @@
       const currentTier = s.mothership[modDef.id];
       const isMax = currentTier >= modDef.maxTier;
       const cost = isMax ? null : modDef.costs[currentTier];
-      const canAfford = cost && live.materials >= cost.materials && live.credits >= cost.credits;
+      const canAfford =
+        cost &&
+        live.materials >= (cost.materials || 0) &&
+        live.credits >= (cost.credits || 0) &&
+        live.aiCores >= (cost.aiCores || 0);
       const currentTierName = modDef.tierNames[currentTier - 1] || `Tier ${currentTier}`;
 
       let pips = '<div class="tier-pips">';
@@ -707,17 +938,18 @@
           <p class="card-desc">${escapeHtml(modDef.effect)}</p>
           <div class="card-footer">
             <div class="meta-row">
-              ${
-                isMax
-                  ? '<span class="meta-highlight-ly">MAX TIER INSTALLED</span>'
-                  : `<span class="meta-highlight-mat">${cost.materials} MAT</span><span class="meta-highlight-crd">${cost.credits} CRD</span>`
-              }
+              ${isMax ? '<span class="meta-highlight-ly">MAX TIER INSTALLED</span>' : renderCostRow(cost)}
             </div>
             <button
               class="btn-primary"
               type="button"
               data-action="upgrade-ship"
               data-module="${escapeHtml(modDef.id)}"
+              data-cost-mat="${cost ? cost.materials || 0 : 0}"
+              data-cost-crd="${cost ? cost.credits || 0 : 0}"
+              data-cost-core="${cost ? cost.aiCores || 0 : 0}"
+              data-label-ready="${isMax ? 'Maxed' : `Refit T${currentTier + 1}`}"
+              data-hard-lock="${isMax ? '1' : '0'}"
               ${isMax || !canAfford ? 'disabled' : ''}
             >
               ${isMax ? 'Maxed' : canAfford ? `Refit T${currentTier + 1}` : 'Need Res'}
@@ -727,13 +959,17 @@
       `;
     }
 
-    html += `<div class="section-kicker"><span>Squadron &amp; Troop Firmware</span><span>Combat Tech</span></div>`;
+    html += `<div class="section-kicker"><span>Squadron &amp; AI Core Firmware</span><span>Combat &amp; Forge Tech</span></div>`;
 
     for (const techDef of Object.values(appState.catalog.techUpgrades)) {
-      const currentTier = s.tech[techDef.id] || 1;
+      const currentTier = s.tech?.[techDef.id] || 1;
       const isMax = currentTier >= techDef.maxTier;
       const cost = getTechUpgradeCost(techDef, currentTier);
-      const canAfford = cost && live.materials >= cost.materials && live.credits >= cost.credits;
+      const canAfford =
+        cost &&
+        live.materials >= (cost.materials || 0) &&
+        live.credits >= (cost.credits || 0) &&
+        live.aiCores >= (cost.aiCores || 0);
 
       let pips = '<div class="tier-pips">';
       for (let t = 1; t <= techDef.maxTier; t++) {
@@ -751,17 +987,18 @@
           <p class="card-desc">${escapeHtml(techDef.effect)}</p>
           <div class="card-footer">
             <div class="meta-row">
-              ${
-                isMax
-                  ? '<span class="meta-highlight-ly">MAX FIRMWARE</span>'
-                  : `<span class="meta-highlight-mat">${cost.materials} MAT</span><span class="meta-highlight-crd">${cost.credits} CRD</span>`
-              }
+              ${isMax ? '<span class="meta-highlight-ly">MAX FIRMWARE</span>' : renderCostRow(cost)}
             </div>
             <button
               class="btn-primary"
               type="button"
               data-action="upgrade-tech"
               data-tech-id="${escapeHtml(techDef.id)}"
+              data-cost-mat="${cost ? cost.materials || 0 : 0}"
+              data-cost-crd="${cost ? cost.credits || 0 : 0}"
+              data-cost-core="${cost ? cost.aiCores || 0 : 0}"
+              data-label-ready="${isMax ? 'Maxed' : `Upgrade MK-${currentTier + 1}`}"
+              data-hard-lock="${isMax ? '1' : '0'}"
               ${isMax || !canAfford ? 'disabled' : ''}
             >
               ${isMax ? 'Maxed' : canAfford ? `Upgrade MK-${currentTier + 1}` : 'Need Res'}
@@ -799,10 +1036,18 @@
     const s = appState.state;
     if (!s) return;
 
-    el.devArmor.innerHTML = `Armor: <strong>T${s.mothership.armorTier}</strong>`;
-    el.devEngine.innerHTML = `Engines: <strong>T${s.mothership.engineTier}</strong>`;
-    el.devSensor.innerHTML = `Sensors: <strong>T${s.mothership.sensorTier}</strong>`;
-    el.devHangar.innerHTML = `Hangar: <strong>T${s.mothership.hangarTier}</strong>`;
+    const { armorTier, hangarTier, engineTier, sensorTier } = s.mothership;
+    el.devArmor.innerHTML = `Armor: <strong>T${armorTier}</strong>`;
+    el.devHangar.innerHTML = `Hangar: <strong>T${hangarTier}</strong>`;
+    el.devEngine.innerHTML = `Engine: <strong>T${engineTier}</strong>`;
+    el.devSensor.innerHTML = `Sensor: <strong>T${sensorTier}</strong>`;
+
+    const allSame =
+      armorTier === hangarTier && hangarTier === engineTier && engineTier === sensorTier;
+    el.devTierPresets.querySelectorAll('button[data-preset-tier]').forEach((btn) => {
+      const t = Number(btn.dataset.presetTier);
+      btn.classList.toggle('active', allSame && armorTier === t);
+    });
 
     el.devEnvButtons.querySelectorAll('button[data-env]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.env === renderer.currentEnv);
@@ -813,18 +1058,45 @@
   }
 
   // =========================================================
-  // Live 250ms Tick Loop (Smooth Counters & Timers)
+  // Live 250ms Tick Loop (Smooth Counters, Timers & Affordability)
   // =========================================================
+  function updateLiveAffordability(live) {
+    // Enable buttons dynamically as passive MAT/CRD tick past cost thresholds without rebuilding DOM
+    el.panelHangar.querySelectorAll('button[data-action="fabricate"]').forEach((btn) => {
+      if (btn.dataset.hardLock === '1') return;
+      const matCost = Number(btn.dataset.costMat) || 0;
+      const affordable = live.materials >= matCost;
+      if (btn.disabled === affordable) {
+        btn.disabled = !affordable;
+        btn.textContent = affordable ? 'Fabricate' : 'Need MAT';
+      }
+    });
+
+    el.panelUpgrades.querySelectorAll('button[data-cost-mat]').forEach((btn) => {
+      if (btn.dataset.hardLock === '1') return;
+      const matCost = Number(btn.dataset.costMat) || 0;
+      const crdCost = Number(btn.dataset.costCrd) || 0;
+      const coreCost = Number(btn.dataset.costCore) || 0;
+      const affordable =
+        live.materials >= matCost && live.credits >= crdCost && live.aiCores >= coreCost;
+      if (btn.disabled === affordable) {
+        btn.disabled = !affordable;
+        btn.textContent = affordable ? btn.dataset.labelReady : 'Need Res';
+      }
+    });
+  }
+
   function liveTick() {
     const s = appState.state;
     if (!s) return;
 
+    const live = getLiveEstimate(s);
     renderTopHud();
+    updateLiveAffordability(live);
 
     const now = nowSynced();
     let needsServerSync = false;
 
-    // Update active mission progress bars & timers without rebuilding DOM
     for (const m of s.activeMissions || []) {
       const remaining = Math.max(0, m.endsAt - now);
       if (remaining === 0) needsServerSync = true;
@@ -832,10 +1104,9 @@
       const bar = el.panelMissions.querySelector(`[data-mission-bar="${m.id}"]`);
       const timer = el.panelMissions.querySelector(`[data-mission-timer="${m.id}"]`);
       if (bar) bar.style.width = `${pct.toFixed(1)}%`;
-      if (timer) timer.textContent = remaining === 0 ? 'Completing...' : `${formatDuration(remaining)} remaining`;
+      if (timer) timer.textContent = remaining === 0 ? 'Returning...' : `${formatDuration(remaining)} remaining`;
     }
 
-    // Update active fabrication head bar & timer
     if (s.fabricationQueue && s.fabricationQueue.length > 0) {
       const head = s.fabricationQueue[0];
       const remaining = Math.max(0, head.endsAt - now);
@@ -847,7 +1118,6 @@
       if (timer) timer.textContent = remaining === 0 ? 'Deploying...' : `${formatDuration(remaining)} remaining`;
     }
 
-    // Periodic heartbeat commit every 15s or immediately when any timer completes
     if (needsServerSync || Date.now() - appState.lastSyncAt > 15000) {
       syncWithServer();
     }
@@ -863,17 +1133,11 @@
     });
 
     mobileMq.addEventListener('change', () => {
-      // Collapse cleanly when rotating into mobile portrait so space canvas is showcased
-      if (mobileMq.matches) {
-        appState.drawerOpen = false;
-      } else {
-        appState.drawerOpen = true;
-      }
+      appState.drawerOpen = !mobileMq.matches;
       renderer.resize();
       updateDrawerLayout();
     });
 
-    // Guard against unwanted iOS pinch-zoom & double-tap zoom gestures
     document.addEventListener(
       'gesturestart',
       (e) => {
@@ -895,7 +1159,7 @@
       { passive: false }
     );
 
-    // Canvas interaction: sensor ping + collapse open mobile drawer
+    // Canvas tap/click: sensor ping + collapse open mobile drawer
     el.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       renderer.triggerScanPing();
@@ -908,7 +1172,6 @@
       }
     });
 
-    // Desktop & Mobile Tabs
     document.querySelectorAll('.desktop-tabs .tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => setActiveTab(btn.dataset.tab, false));
     });
@@ -926,31 +1189,46 @@
       updateDrawerLayout();
     });
 
-    // Welcome Back banner dismiss
     el.btnDismissWelcome.addEventListener('click', () => {
       el.welcomeBanner.classList.add('hidden');
     });
 
-    // Dev Sandbox toggles
     el.btnToggleDev.addEventListener('click', () => toggleDevPanel());
     el.btnCloseDev.addEventListener('click', () => toggleDevPanel(false));
 
     // Delegated click handler inside the HUD drawer
     el.hudDrawer.addEventListener('click', async (e) => {
+      const mFilterBtn = e.target.closest('button[data-mission-filter]');
+      if (mFilterBtn) {
+        appState.missionFilter = mFilterBtn.dataset.missionFilter;
+        renderMissionsPanel();
+        return;
+      }
+
+      const hFilterBtn = e.target.closest('button[data-hangar-filter]');
+      if (hFilterBtn) {
+        appState.hangarFilter = hFilterBtn.dataset.hangarFilter;
+        renderHangarPanel();
+        return;
+      }
+
       const btn = e.target.closest('button[data-action]');
       if (!btn || btn.disabled) return;
 
       const action = btn.dataset.action;
       if (action === 'dispatch') {
         const missionId = btn.dataset.missionId;
-        const category = btn.dataset.category;
-        const count = Number(btn.dataset.unitCount) || 1;
+        const mDef = appState.catalog?.missions?.find((m) => m.id === missionId);
         const result = await sendAction({ type: 'DISPATCH_MISSION', missionId });
-        if (result) {
-          renderer.spawnSquadronLaunch(category, count);
+        if (result && mDef) {
+          const unitTypes = expandUnitTypesFromRequirements(mDef.requirements, mDef.category);
+          const count = mDef.requirements.reduce((acc, r) => acc + r.count, 0) || 2;
+          renderer.spawnSquadronLaunch(mDef.category, count, unitTypes);
         }
       } else if (action === 'fabricate') {
         await sendAction({ type: 'QUEUE_FABRICATION', unitType: btn.dataset.unitType });
+      } else if (action === 'cancel-fab') {
+        await sendAction({ type: 'CANCEL_FABRICATION', itemId: btn.dataset.itemId });
       } else if (action === 'upgrade-ship') {
         const result = await sendAction({ type: 'UPGRADE_SHIP', module: btn.dataset.module });
         if (result) renderer.triggerScanPing();
@@ -959,8 +1237,23 @@
       }
     });
 
-    // Dev panel buttons: toggle individual ship upgrade tiers T1->T4
-    [el.devArmor, el.devEngine, el.devSensor, el.devHangar].forEach((btn) => {
+    // Dev Sandbox: Tier 1-4 Presets
+    el.devTierPresets.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-preset-tier]');
+      if (!btn) return;
+      const tier = Number(btn.dataset.presetTier) || 1;
+      const res = await sendAction({
+        type: 'DEV_SET_SHIP_TIERS',
+        armorTier: tier,
+        hangarTier: tier,
+        engineTier: tier,
+        sensorTier: tier,
+      });
+      if (res) renderer.triggerScanPing();
+    });
+
+    // Dev Sandbox: Individual ship tier cyclers
+    [el.devArmor, el.devHangar, el.devEngine, el.devSensor].forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!appState.state) return;
         const mod = btn.dataset.module;
@@ -973,30 +1266,30 @@
       });
     });
 
-    el.devMaxShip.addEventListener('click', async () => {
-      const res = await sendAction({
-        type: 'DEV_SET_SHIP_TIERS',
-        armorTier: 4,
-        engineTier: 4,
-        sensorTier: 4,
-        hangarTier: 4,
-      });
-      if (res) renderer.triggerScanPing();
+    // Dev Sandbox: Cosmetic Skirmish & Squadron Launch/Dock previews
+    el.devTriggerSkirmish.addEventListener('click', () => {
+      const tier = renderer.triggerSkirmish();
+      const label =
+        tier >= 3
+          ? `Tier ${tier} Wing + Enemy Frigate`
+          : tier === 2
+            ? 'Tier 2 Raider Wing'
+            : 'Tier 1 Raider Scouts';
+      showToast(`Cosmetic Skirmish: ${label} (Zero Damage)`);
     });
 
-    el.devMinShip.addEventListener('click', async () => {
-      await sendAction({
-        type: 'DEV_SET_SHIP_TIERS',
-        armorTier: 1,
-        engineTier: 1,
-        sensorTier: 1,
-        hangarTier: 1,
-      });
+    el.devTestLaunch.addEventListener('click', () => {
+      renderer.spawnSquadronLaunch('space', 3, ['reconDrone', 'lightFighter', 'heavyBomber']);
+      showToast('Launched fighter squadron from hangar bays.');
+    });
+
+    el.devTestDock.addEventListener('click', () => {
+      renderer.spawnSquadronReturn('space', 3, ['reconDrone', 'lightFighter', 'heavyBomber']);
+      showToast('Returning fighter drones docking into hangar bays.');
     });
 
     el.devPingScan.addEventListener('click', () => {
       renderer.triggerScanPing();
-      renderer.spawnSquadronLaunch('space', 3);
     });
 
     el.devEnvButtons.addEventListener('click', async (e) => {
@@ -1015,7 +1308,12 @@
     });
 
     el.devGrantRes.addEventListener('click', async () => {
-      await sendAction({ type: 'DEV_GRANT_RESOURCES', materials: 500, credits: 500 });
+      await sendAction({
+        type: 'DEV_GRANT_RESOURCES',
+        materials: 1000,
+        credits: 1000,
+        aiCores: 6,
+      });
     });
 
     el.devSimOffline.addEventListener('click', async () => {
@@ -1027,14 +1325,12 @@
       el.welcomeBanner.classList.add('hidden');
     });
 
-    // Update UI when renderer auto-cycles environment
     renderer.onEnvironmentAutoChange = (nextEnv) => {
       updateSectorPill(nextEnv);
       if (appState.state) {
         appState.state.environment.current = nextEnv;
         renderDevPanelState();
       }
-      // Quietly persist sector change in background
       fetch('/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1043,7 +1339,6 @@
       }).catch(() => {});
     };
 
-    // Re-sync when returning to tab or closing tab (for accurate offline timestamps)
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         loadInitialState();
@@ -1063,7 +1358,6 @@
   // Boot
   // =========================================================
   function init() {
-    // On mobile/portrait start collapsed so the space viewport is immediately prominent
     appState.drawerOpen = !mobileMq.matches;
     bindEvents();
     updateDrawerLayout();

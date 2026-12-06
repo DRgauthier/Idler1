@@ -50,7 +50,7 @@
       </div>
 
       <div class="hud-telemetry-group">
-        <div class="resource-chip" title="Salvaged Alloys & Materials">
+        <div class="resource-chip" title="Salvaged Alloys &amp; Materials">
           <span class="res-tag res-mat">MAT</span>
           <span id="res-materials" class="res-value">0</span>
           <span id="rate-materials" class="res-rate">+0.0/s</span>
@@ -59,6 +59,10 @@
           <span class="res-tag res-crd">CRD</span>
           <span id="res-credits" class="res-value">0</span>
           <span id="rate-credits" class="res-rate">+0.0/s</span>
+        </div>
+        <div class="resource-chip" title="Rare AI Core Fragments (Recovered from Ground &amp; Station Infiltrations)">
+          <span class="res-tag res-core">CORE</span>
+          <span id="res-cores" class="res-value">0</span>
         </div>
         <div class="hud-actions-group">
           <span id="player-identity" class="player-badge" title="Authenticated Player">
@@ -107,44 +111,57 @@
       <div id="welcome-metrics" class="welcome-metrics"></div>
     </section>
 
-    <!-- Dev Sandbox Controls (Milestone 1 Ship Tier & Environment Tester) -->
+    <!-- Dev Sandbox Controls (Ship Tiers, Skirmish Eye-Candy & Environment Tester) -->
     <aside
       id="dev-panel"
       class="dev-panel hidden"
       aria-label="Developer Test Controls"
     >
       <div class="dev-panel-header">
-        <span class="dev-title">DEV SANDBOX // SHIP &amp; SECTOR TESTER</span>
+        <span class="dev-title">DEV SANDBOX // HULL, SKIRMISH &amp; SECTOR</span>
         <button id="btn-close-dev" class="btn-ghost mini-close-btn" type="button" aria-label="Close Dev Panel">
           ✕
         </button>
       </div>
 
       <div class="dev-section">
-        <span class="dev-label">Mothership Visual Upgrade Tiers (T1–T4)</span>
+        <span class="dev-label">Mothership Hull Presets &amp; Modules (T1–T4)</span>
+        <div class="dev-preset-row" id="dev-tier-presets">
+          <button class="dev-btn" type="button" data-preset-tier="1">Tier 1</button>
+          <button class="dev-btn" type="button" data-preset-tier="2">Tier 2</button>
+          <button class="dev-btn" type="button" data-preset-tier="3">Tier 3</button>
+          <button class="dev-btn accent-cyan" type="button" data-preset-tier="4">Tier 4</button>
+        </div>
         <div class="dev-tier-grid">
           <button id="dev-armor" class="dev-btn" type="button" data-module="armorTier">
             Armor: <strong>T1</strong>
           </button>
-          <button id="dev-engine" class="dev-btn" type="button" data-module="engineTier">
-            Engines: <strong>T1</strong>
-          </button>
-          <button id="dev-sensor" class="dev-btn" type="button" data-module="sensorTier">
-            Sensors: <strong>T1</strong>
-          </button>
           <button id="dev-hangar" class="dev-btn" type="button" data-module="hangarTier">
             Hangar: <strong>T1</strong>
           </button>
+          <button id="dev-engine" class="dev-btn" type="button" data-module="engineTier">
+            Engine: <strong>T1</strong>
+          </button>
+          <button id="dev-sensor" class="dev-btn" type="button" data-module="sensorTier">
+            Sensor: <strong>T1</strong>
+          </button>
         </div>
+      </div>
+
+      <div class="dev-section">
+        <span class="dev-label">Canvas FX &amp; Cosmetic Skirmish Preview</span>
         <div class="dev-row">
-          <button id="dev-max-ship" class="dev-btn accent-cyan" type="button">Max All T4</button>
-          <button id="dev-min-ship" class="dev-btn" type="button">Reset All T1</button>
+          <button id="dev-trigger-skirmish" class="dev-btn accent-crimson" type="button">
+            Trigger Skirmish
+          </button>
+          <button id="dev-test-launch" class="dev-btn accent-cyan" type="button">Test Launch</button>
+          <button id="dev-test-dock" class="dev-btn accent-emerald" type="button">Test Dock</button>
           <button id="dev-ping-scan" class="dev-btn" type="button">Scan Ping</button>
         </div>
       </div>
 
       <div class="dev-section">
-        <span class="dev-label">Deep-Space Parallax Environment</span>
+        <span class="dev-label">Deep-Space Parallax Environment &amp; Economy</span>
         <div class="dev-env-grid" id="dev-env-buttons">
           <button class="dev-btn" type="button" data-env="starfield">Starfield</button>
           <button class="dev-btn" type="button" data-env="nebula">Purple Nebula</button>
@@ -153,7 +170,7 @@
         </div>
         <div class="dev-row">
           <button id="dev-toggle-autocycle" class="dev-btn" type="button">Auto-Cycle: ON</button>
-          <button id="dev-grant-res" class="dev-btn accent-amber" type="button">+500 MAT / CRD</button>
+          <button id="dev-grant-res" class="dev-btn accent-amber" type="button">+1K Res / +6 CORE</button>
           <button id="dev-sim-offline" class="dev-btn accent-cyan" type="button">Sim +15m Offline</button>
           <button id="dev-reset-save" class="dev-btn danger-btn" type="button">Reset Save</button>
         </div>

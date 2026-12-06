@@ -114,7 +114,6 @@
     const outerCol = style === 'warm' ? '#7c3aed' : '#2563eb';
     const dimCol = style === 'warm' ? '#3b1c5c' : '#172554';
 
-    // Spiral arms composed of quantized pixels
     for (let a = 0; a < arms; a++) {
       const baseArmAngle = (a / arms) * Math.PI * 2;
       for (let i = 0; i < size * 2.6; i++) {
@@ -141,7 +140,6 @@
       }
     }
 
-    // Bright galactic core
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(Math.round(cx) - 1, Math.round(cy), 3, 1);
     ctx.fillRect(Math.round(cx), Math.round(cy) - 1, 1, 3);
@@ -162,7 +160,6 @@
     const cx = size / 2;
     const cy = size / 2;
 
-    // Jagged polygon profile
     const lobes = 9;
     const lobeRadii = [];
     for (let i = 0; i < lobes; i++) {
@@ -199,7 +196,6 @@
 
         if (dist > edgeR) continue;
 
-        // Directional lighting from upper-right
         const nx = dx / (edgeR || 1);
         const ny = dy / (edgeR || 1);
         const shade = nx * 0.65 - ny * 0.65;
@@ -209,7 +205,6 @@
         else if (shade > 0.25) col = lightCol;
         else if (shade < -0.22) col = darkCol;
 
-        // Carve subtle craters
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
           const cd = Math.hypot(x - cr.x, y - cr.y);
@@ -251,7 +246,7 @@
       // Environment cycling state
       this.currentEnv = 'starfield';
       this.prevEnv = null;
-      this.envTransition = 1; // 1 = settled
+      this.envTransition = 1;
       this.autoCycle = true;
       this.envCycleTimer = 0;
       this.onEnvironmentAutoChange = null;
@@ -262,17 +257,27 @@
         engineTier: 1,
         sensorTier: 1,
         hangarTier: 1,
-        salvageDrones: 2,
+        droneFabricators: 2,
+        fighterCount: 3,
         activeSpaceMissions: 0,
         activeGroundMissions: 0,
       };
 
-      // Interactive visual FX
+      // Interactive & mission visual FX
       this.particles = [];
       this.scanRings = [];
       this.launchedCraft = [];
+      this.returningCraft = [];
+      this.hangarFlashes = [];
       this.shootingStars = [];
       this.drones = [];
+
+      // Cosmetic, zero-damage background skirmish state
+      this.skirmish = null;
+      this.nextSkirmishTimer = 11.5; // First ambient encounter shortly after launch
+      this.lasers = [];
+      this.shieldGlints = [];
+      this.muzzleFlashes = [];
 
       this._initAssets();
       this._initParallaxEntities();
@@ -280,7 +285,6 @@
     }
 
     _initAssets() {
-      // Purple nebula gas clouds (2 depth palettes)
       this.nebulaFarStamps = [
         createNebulaStamp(190, 110, 101, ['#150826', '#2a104a', '#4c1d7a', '#6d28a8']),
         createNebulaStamp(170, 100, 202, ['#180929', '#311254', '#5b218a', '#8338b8']),
@@ -291,7 +295,6 @@
         createNebulaStamp(150, 90, 505, ['#290f4a', '#6b21a8', '#a855f7', '#e9d5ff']),
       ];
 
-      // Distant spiral galaxies
       this.galaxyStamps = [
         createGalaxyStamp(58, 601, 'cool'),
         createGalaxyStamp(42, 602, 'warm'),
@@ -299,7 +302,6 @@
         createGalaxyStamp(48, 604, 'cool'),
       ];
 
-      // Asteroid field stamps
       this.asteroidFarStamps = [
         createAsteroidStamp(6, 701, 0),
         createAsteroidStamp(9, 702, 0),
@@ -316,7 +318,6 @@
     _initParallaxEntities() {
       const rand = mulberry32(9001);
 
-      // Multi-layer starfield across normalized coordinates [0..1]
       this.stars = [];
       const layers = [
         { count: 65, speed: 6, colors: ['#28344f', '#36466b'], size: 1 },
@@ -338,7 +339,6 @@
         }
       }
 
-      // Nebula clouds positioned in normalized space
       this.nebulaClouds = [
         { nx: 0.15, ny: 0.25, speed: 5.5, stamp: this.nebulaFarStamps[0], alpha: 0.85 },
         { nx: 0.55, ny: 0.62, speed: 6.2, stamp: this.nebulaFarStamps[1], alpha: 0.85 },
@@ -347,7 +347,6 @@
         { nx: 0.78, ny: 0.68, speed: 12.8, stamp: this.nebulaNearStamps[1], alpha: 0.65 },
       ];
 
-      // Distant galaxies
       this.galaxies = [
         { nx: 0.22, ny: 0.26, speed: 2.4, stamp: this.galaxyStamps[0] },
         { nx: 0.72, ny: 0.32, speed: 1.8, stamp: this.galaxyStamps[1] },
@@ -355,7 +354,6 @@
         { nx: 0.88, ny: 0.72, speed: 3.0, stamp: this.galaxyStamps[3] },
       ];
 
-      // Drifting asteroids
       this.asteroids = [];
       for (let i = 0; i < 11; i++) {
         this.asteroids.push({
@@ -378,7 +376,7 @@
         });
       }
 
-      // Autonomous orbital repair drones
+      // Autonomous orbital Drone Fabricators
       for (let i = 0; i < 6; i++) {
         this.drones.push({
           angle: (i / 6) * Math.PI * 2,
@@ -414,17 +412,11 @@
       this.envCycleTimer = 0;
     }
 
-    /**
-     * Adjust normalized center of mothership so drawers/sidebars never cover it.
-     */
     setShipAnchor(normX, normY) {
       this.targetAnchorNormX = normX;
       this.targetAnchorNormY = normY;
     }
 
-    /**
-     * Trigger a tactical sensor scan pulse ring from the mothership bow.
-     */
     triggerScanPing() {
       const { x, y } = this._getShipCenter();
       this.scanRings.push({
@@ -437,23 +429,196 @@
       });
     }
 
+    _getHangarBayOffsets() {
+      const hTier = this.shipState.hangarTier;
+      if (hTier <= 1) {
+        return [{ ox: -4, oy: 10, dirY: 1 }];
+      }
+      if (hTier === 2) {
+        return [
+          { ox: -2, oy: -12, dirY: -1 },
+          { ox: -2, oy: 12, dirY: 1 },
+        ];
+      }
+      if (hTier === 3) {
+        return [
+          { ox: -2, oy: -13, dirY: -1 },
+          { ox: -2, oy: 13, dirY: 1 },
+        ];
+      }
+      return [
+        { ox: -2, oy: -16, dirY: -1 },
+        { ox: -2, oy: 16, dirY: 1 },
+      ];
+    }
+
     /**
-     * Visually launch autonomous fighters or boarding pods from the mothership hangar.
+     * Visually launch autonomous fighter drones or boarding drop-pods from the hangar bays.
      */
-    spawnSquadronLaunch(category = 'space', count = 2) {
-      const { x, y } = this._getShipCenter();
-      const clamped = Math.min(4, Math.max(1, count));
+    spawnSquadronLaunch(category = 'space', count = 2, unitTypes = []) {
+      const ship = this._getShipCenter();
+      const bays = this._getHangarBayOffsets();
+      const clamped = Math.min(5, Math.max(1, count));
+
       for (let i = 0; i < clamped; i++) {
+        const bay = bays[i % bays.length];
+        const variant =
+          unitTypes[i] ||
+          (category === 'ground'
+            ? 'ground'
+            : i % 3 === 2
+              ? 'heavyBomber'
+              : i % 2 === 1
+                ? 'lightFighter'
+                : 'reconDrone');
+
         this.launchedCraft.push({
           category,
-          x: x - 4 + i * 4,
-          y: y + 9 + (i % 2) * 3,
-          vx: 38 + i * 7,
-          vy: (i % 2 === 0 ? 1 : -1) * (16 + i * 4),
-          age: 0,
-          life: 4.5 + i * 0.4,
+          variant,
+          x: ship.x + bay.ox - 2 + (i % 2) * 3,
+          y: ship.y + bay.oy,
+          vx: 16 + i * 3,
+          vy: bay.dirY * (14 + (i % 3) * 6),
+          age: -i * 0.18, // Staggered bay launch
+          life: 4.6 + i * 0.3,
+          bayOx: bay.ox,
+          bayOy: bay.oy,
         });
       }
+
+      // Brief hangar launch bay glow
+      for (const bay of bays) {
+        this.hangarFlashes.push({
+          ox: bay.ox,
+          oy: bay.oy,
+          life: 0.55,
+          maxLife: 0.55,
+          color: category === 'ground' ? '#fbbf24' : '#38bdf8',
+        });
+      }
+    }
+
+    /**
+     * Visually animate returning fighter drones / drop-pods flying back and docking into hangar bays.
+     */
+    spawnSquadronReturn(category = 'space', count = 2, unitTypes = []) {
+      const ship = this._getShipCenter();
+      const bays = this._getHangarBayOffsets();
+      const clamped = Math.min(5, Math.max(1, count));
+
+      for (let i = 0; i < clamped; i++) {
+        const bay = bays[i % bays.length];
+        const variant =
+          unitTypes[i] ||
+          (category === 'ground'
+            ? 'ground'
+            : i % 3 === 2
+              ? 'heavyBomber'
+              : i % 2 === 1
+                ? 'lightFighter'
+                : 'reconDrone');
+
+        const startX = Math.min(this.bufW + 14 + i * 16, ship.x + 175 + i * 20);
+        const laneY = bay.dirY * (34 + (i % 3) * 14);
+        const startY = Math.max(18, Math.min(this.bufH - 18, ship.y + laneY));
+
+        this.returningCraft.push({
+          category,
+          variant,
+          startX,
+          startY,
+          x: startX,
+          y: startY,
+          bayOx: bay.ox,
+          bayOy: bay.oy,
+          dirY: bay.dirY,
+          delay: i * 0.28,
+          t: 0,
+          duration: 2.35 + (i % 2) * 0.3,
+        });
+      }
+    }
+
+    /**
+     * Compute effective cosmetic skirmish scaling tier from ship progression (1..4).
+     */
+    _getSkirmishTier() {
+      const { armorTier, engineTier, sensorTier, hangarTier } = this.shipState;
+      const avg = (armorTier + engineTier + sensorTier + hangarTier) / 4;
+      return Math.max(1, Math.min(4, Math.round(avg)));
+    }
+
+    /**
+     * Trigger a purely cosmetic, zero-damage background skirmish event on the canvas.
+     * Scales from 1-2 enemy fighters (Tier 1) up to larger wings + a small enemy frigate (Tier 3-4).
+     */
+    triggerSkirmish(forceTier = null) {
+      const tier = forceTier ? Math.max(1, Math.min(4, forceTier)) : this._getSkirmishTier();
+      const ship = this._getShipCenter();
+      const enemies = [];
+
+      // Keep combat engagement nicely framed in visible space even with the right HUD drawer open
+      const drawerOpenLandscape = !this.isPortrait && this.targetAnchorNormX < 0.45;
+      const engageBaseX = this.isPortrait
+        ? Math.min(this.bufW - 38, ship.x + 74)
+        : drawerOpenLandscape
+          ? Math.min(Math.round(this.bufW * 0.55), ship.x + 88)
+          : Math.min(this.bufW - 68, ship.x + 115);
+
+      const fighterCount = tier === 1 ? 2 : tier === 2 ? 3 : tier === 3 ? 4 : 5;
+      const includeFrigate = tier >= 3;
+
+      for (let i = 0; i < fighterCount; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const spreadY = side * (22 + Math.floor(i / 2) * 18);
+        const targetX = engageBaseX + (i % 3) * 12 - (includeFrigate ? 14 : 0);
+        const targetY = Math.max(24, Math.min(this.bufH - 24, ship.y + spreadY));
+
+        enemies.push({
+          kind: 'fighter',
+          x: this.bufW + 18 + i * 16,
+          y: targetY + side * 24,
+          targetX,
+          targetY,
+          phase: i * 1.45,
+          ampX: 9 + (i % 2) * 5,
+          ampY: 9 + (i % 3) * 4,
+          fireCooldown: 0.7 + i * 0.45,
+          hitFlash: 0,
+          retreatVy: side * (26 + i * 5),
+        });
+      }
+
+      if (includeFrigate) {
+        const frigY = Math.max(36, Math.min(this.bufH - 36, ship.y + (tier >= 4 ? -6 : 8)));
+        enemies.push({
+          kind: 'frigate',
+          x: this.bufW + 46,
+          y: frigY,
+          targetX: engageBaseX + (this.isPortrait ? 8 : drawerOpenLandscape ? 16 : 24),
+          targetY: frigY,
+          phase: 0.6,
+          ampX: 5,
+          ampY: 6,
+          fireCooldown: 1.15,
+          hitFlash: 0,
+          retreatVy: -14,
+          smokeTimer: 0,
+        });
+      }
+
+      this.skirmish = {
+        tier,
+        phase: 'approach', // 'approach' -> 'engage' -> 'retreat'
+        timer: 0,
+        engageDuration: includeFrigate ? 11.5 : tier === 2 ? 9.5 : 8.0,
+        mothershipFireCd: 0.45,
+        enemies,
+      };
+
+      // Reset next automatic skirmish countdown
+      this.nextSkirmishTimer = 26 + Math.random() * 14;
+      return tier;
     }
 
     resize() {
@@ -537,67 +702,84 @@
 
       const speedMult = 0.72 + this.shipState.engineTier * 0.36;
 
-      // Scroll stars right-to-left (mothership travels right)
+      // Scroll stars right-to-left
       for (let i = 0; i < this.stars.length; i++) {
         const s = this.stars[i];
         s.nx -= (s.speed * speedMult * dt) / this.bufW;
-        if (s.nx < -0.02) {
-          s.nx += 1.04;
-        }
+        if (s.nx < -0.02) s.nx += 1.04;
       }
 
-      // Scroll nebula clouds
       for (let i = 0; i < this.nebulaClouds.length; i++) {
         const n = this.nebulaClouds[i];
         n.nx -= (n.speed * speedMult * dt) / this.bufW;
         if (n.nx < -0.5) n.nx += 1.9;
       }
 
-      // Scroll galaxies
       for (let i = 0; i < this.galaxies.length; i++) {
         const g = this.galaxies[i];
         g.nx -= (g.speed * speedMult * dt) / this.bufW;
         if (g.nx < -0.25) g.nx += 1.45;
       }
 
-      // Scroll asteroids
       for (let i = 0; i < this.asteroids.length; i++) {
         const a = this.asteroids[i];
         a.nx -= (a.speed * speedMult * dt) / this.bufW;
         a.ny += (a.vy * dt) / this.bufH;
-        if (a.nx < -0.18) {
-          a.nx += 1.32;
-        }
+        if (a.nx < -0.18) a.nx += 1.32;
         if (a.ny < -0.1) a.ny = 1.08;
         if (a.ny > 1.1) a.ny = -0.08;
       }
 
-      // Emit thruster exhaust particles
+      // Emit thruster exhaust particles (single flare T1, dual trails T2, quad T3, singularity T4)
       const ship = this._getShipCenter();
       const eTier = this.shipState.engineTier;
-      const emitChance = 0.45 + eTier * 0.22;
+      const emitChance = 0.5 + eTier * 0.24;
       if (Math.random() < emitChance) {
-        const plumeColor =
-          eTier === 1
-            ? Math.random() < 0.5 ? '#f59e0b' : '#fde047'
-            : eTier === 2
-              ? '#7dd3fc'
-              : eTier === 3
-                ? '#22d3ee'
-                : Math.random() < 0.4 ? '#f0abfc' : '#38bdf8';
-        const ySpread = eTier === 1 ? 3 : eTier === 2 ? 7 : eTier === 3 ? 11 : 14;
-        this.particles.push({
-          x: ship.x - 30 - eTier * 2,
-          y: ship.y + (Math.random() - 0.5) * ySpread,
-          vx: -(40 + eTier * 22 + Math.random() * 20),
-          vy: (Math.random() - 0.5) * 6,
-          life: 0.35 + Math.random() * 0.35,
-          maxLife: 0.65,
-          color: plumeColor,
-        });
+        if (eTier === 1) {
+          this.particles.push({
+            x: ship.x - 33,
+            y: ship.y + (Math.random() - 0.5) * 3,
+            vx: -(54 + Math.random() * 20),
+            vy: (Math.random() - 0.5) * 5,
+            life: 0.32 + Math.random() * 0.28,
+            maxLife: 0.6,
+            color: Math.random() < 0.5 ? '#f59e0b' : '#fde047',
+          });
+        } else if (eTier === 2) {
+          // Crisp dual thruster trails
+          for (const ey of [-6, 6]) {
+            this.particles.push({
+              x: ship.x - 36,
+              y: ship.y + ey + (Math.random() - 0.5) * 1.6,
+              vx: -(82 + Math.random() * 22),
+              vy: (Math.random() - 0.5) * 3,
+              life: 0.36 + Math.random() * 0.26,
+              maxLife: 0.62,
+              color: Math.random() < 0.35 ? '#e0f2fe' : '#38bdf8',
+            });
+          }
+        } else {
+          const plumeColor =
+            eTier === 3
+              ? '#22d3ee'
+              : Math.random() < 0.38
+                ? '#f0abfc'
+                : '#38bdf8';
+          const yOffsets = eTier === 3 ? [-9, -1, 1, 9] : [-12, -3, 3, 12];
+          const chosenY = yOffsets[Math.floor(Math.random() * yOffsets.length)];
+          this.particles.push({
+            x: ship.x - 36 - eTier * 2,
+            y: ship.y + chosenY + (Math.random() - 0.5) * 2,
+            vx: -(72 + eTier * 22 + Math.random() * 22),
+            vy: (Math.random() - 0.5) * 5,
+            life: 0.38 + Math.random() * 0.32,
+            maxLife: 0.7,
+            color: plumeColor,
+          });
+        }
       }
 
-      // Update exhaust & welding particles
+      // Update particles
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const p = this.particles[i];
         p.x += p.vx * dt;
@@ -606,12 +788,11 @@
         if (p.life <= 0) this.particles.splice(i, 1);
       }
 
-      // Update orbital drones
-      const visibleDrones = Math.min(6, Math.max(0, this.shipState.salvageDrones));
+      // Update orbital Drone Fabricators
+      const visibleDrones = Math.min(6, Math.max(0, this.shipState.droneFabricators));
       for (let i = 0; i < visibleDrones; i++) {
         const d = this.drones[i];
         d.angle += d.speed * dt;
-        // Occasional tiny hull repair spark
         if (Math.random() < dt * 0.9) {
           const dx = ship.x + Math.cos(d.angle) * d.rx;
           const dy = ship.y + Math.sin(d.angle) * d.ry;
@@ -635,21 +816,93 @@
         if (ring.r >= ring.maxR) this.scanRings.splice(i, 1);
       }
 
-      // Update launched mission squadrons
+      // Update hangar bay launch/docking flashes
+      for (let i = this.hangarFlashes.length - 1; i >= 0; i--) {
+        const f = this.hangarFlashes[i];
+        f.life -= dt;
+        if (f.life <= 0) this.hangarFlashes.splice(i, 1);
+      }
+
+      // Update departing launched mission squadrons
       for (let i = this.launchedCraft.length - 1; i >= 0; i--) {
         const c = this.launchedCraft[i];
         c.age += dt;
-        // Smooth bank into forward flight after departing bay
-        if (c.age > 0.65) {
-          c.vy *= Math.pow(0.25, dt);
-          c.vx += 52 * dt;
+        if (c.age < 0) {
+          // Stay tucked at hangar bay until staggered release
+          c.x = ship.x + c.bayOx;
+          c.y = ship.y + c.bayOy;
+          continue;
+        }
+        if (c.age > 0.55) {
+          c.vy *= Math.pow(0.22, dt);
+          c.vx += 64 * dt;
         }
         c.x += c.vx * dt;
         c.y += c.vy * dt;
+
+        // Subtle thruster trail for launching craft
+        if (Math.random() < dt * 16) {
+          this.particles.push({
+            x: c.x - 4,
+            y: c.y,
+            vx: -25,
+            vy: (Math.random() - 0.5) * 4,
+            life: 0.2,
+            maxLife: 0.2,
+            color: c.category === 'ground' ? '#fde047' : '#7dd3fc',
+          });
+        }
+
         if (c.age >= c.life || c.x > this.bufW + 30) {
           this.launchedCraft.splice(i, 1);
         }
       }
+
+      // Update returning / docking mission squadrons
+      for (let i = this.returningCraft.length - 1; i >= 0; i--) {
+        const c = this.returningCraft[i];
+        if (c.delay > 0) {
+          c.delay -= dt;
+          continue;
+        }
+        c.t += dt / c.duration;
+        const p = Math.min(1, c.t);
+        // Smooth ease-out landing curve into the mothership's current hangar bay
+        const ease = 1 - Math.pow(1 - p, 2.4);
+        const destX = ship.x + c.bayOx;
+        const destY = ship.y + c.bayOy;
+        // Approach slightly behind/outside bay before tucking smoothly into bay slot
+        const arcY = Math.sin(p * Math.PI) * c.dirY * 14;
+        c.x = c.startX + (destX - c.startX) * ease;
+        c.y = c.startY + (destY - c.startY) * ease + arcY;
+
+        if (p > 0.55 && p < 0.94 && Math.random() < dt * 12) {
+          // Tiny retro-thruster braking spark
+          this.particles.push({
+            x: c.x - 3,
+            y: c.y,
+            vx: -14,
+            vy: (Math.random() - 0.5) * 5,
+            life: 0.16,
+            maxLife: 0.16,
+            color: '#34d399',
+          });
+        }
+
+        if (p >= 1) {
+          this.hangarFlashes.push({
+            ox: c.bayOx,
+            oy: c.bayOy,
+            life: 0.5,
+            maxLife: 0.5,
+            color: '#34d399',
+          });
+          this.returningCraft.splice(i, 1);
+        }
+      }
+
+      // Update cosmetic zero-damage background skirmish events
+      this._updateSkirmish(dt, ship);
 
       // Occasional distant shooting streak in starfield
       if (this.currentEnv === 'starfield' && Math.random() < dt * 0.22) {
@@ -670,6 +923,209 @@
       }
     }
 
+    _updateSkirmish(dt, ship) {
+      // Update laser bolts
+      for (let i = this.lasers.length - 1; i >= 0; i--) {
+        const b = this.lasers[i];
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.life -= dt;
+
+        // Check cosmetic non-lethal hit against mothership perimeter shield
+        if (b.hostile) {
+          const dx = b.x - (ship.x + 12);
+          const dy = b.y - ship.y;
+          if (Math.abs(dx) < 28 && Math.abs(dy) < 16) {
+            // Purely cosmetic deflection ripple — zero damage!
+            this.shieldGlints.push({
+              x: b.x,
+              y: b.y,
+              life: 0.28,
+              maxLife: 0.28,
+              color: this.shipState.armorTier >= 3 ? '#38bdf8' : '#7dd3fc',
+            });
+            for (let s = 0; s < 3; s++) {
+              this.particles.push({
+                x: b.x,
+                y: b.y,
+                vx: 18 + Math.random() * 26,
+                vy: (Math.random() - 0.5) * 32,
+                life: 0.22,
+                maxLife: 0.22,
+                color: s === 0 ? '#ffffff' : '#38bdf8',
+              });
+            }
+            this.lasers.splice(i, 1);
+            continue;
+          }
+        } else if (this.skirmish) {
+          // Check friendly PD bolt hitting enemy craft for cosmetic sparks
+          let hitEnemy = false;
+          for (const e of this.skirmish.enemies) {
+            const hitR = e.kind === 'frigate' ? 14 : 7;
+            if (Math.hypot(b.x - e.x, b.y - e.y) < hitR) {
+              e.hitFlash = 0.14;
+              for (let s = 0; s < 4; s++) {
+                this.particles.push({
+                  x: b.x,
+                  y: b.y,
+                  vx: -14 + (Math.random() - 0.5) * 34,
+                  vy: (Math.random() - 0.5) * 34,
+                  life: 0.25,
+                  maxLife: 0.25,
+                  color: s % 2 === 0 ? '#fef08a' : '#f97316',
+                });
+              }
+              hitEnemy = true;
+              break;
+            }
+          }
+          if (hitEnemy) {
+            this.lasers.splice(i, 1);
+            continue;
+          }
+        }
+
+        if (b.life <= 0 || b.x < -20 || b.x > this.bufW + 20 || b.y < -20 || b.y > this.bufH + 20) {
+          this.lasers.splice(i, 1);
+        }
+      }
+
+      // Update shield glints & muzzle flashes
+      for (let i = this.shieldGlints.length - 1; i >= 0; i--) {
+        this.shieldGlints[i].life -= dt;
+        if (this.shieldGlints[i].life <= 0) this.shieldGlints.splice(i, 1);
+      }
+      for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
+        this.muzzleFlashes[i].life -= dt;
+        if (this.muzzleFlashes[i].life <= 0) this.muzzleFlashes.splice(i, 1);
+      }
+
+      // Spawn periodic ambient skirmish when idle
+      if (!this.skirmish) {
+        this.nextSkirmishTimer -= dt;
+        if (this.nextSkirmishTimer <= 0) {
+          this.triggerSkirmish();
+        }
+        return;
+      }
+
+      const sk = this.skirmish;
+      sk.timer += dt;
+
+      if (sk.phase === 'approach' && sk.timer >= 1.8) {
+        sk.phase = 'engage';
+        sk.timer = 0;
+      } else if (sk.phase === 'engage' && sk.timer >= sk.engageDuration) {
+        sk.phase = 'retreat';
+        sk.timer = 0;
+      }
+
+      // Move enemies and fire cosmetic laser exchanges
+      let anyOnScreen = false;
+      for (const e of sk.enemies) {
+        if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
+
+        if (sk.phase === 'approach') {
+          const lerpRate = e.kind === 'frigate' ? 1.8 : 2.8;
+          e.x += (e.targetX - e.x) * Math.min(1, dt * lerpRate);
+          e.y += (e.targetY - e.y) * Math.min(1, dt * lerpRate);
+          anyOnScreen = true;
+        } else if (sk.phase === 'engage') {
+          const desiredX = e.targetX + Math.sin(this.time * (e.kind === 'frigate' ? 0.9 : 2.1) + e.phase) * e.ampX;
+          const desiredY = e.targetY + Math.cos(this.time * (e.kind === 'frigate' ? 1.1 : 2.6) + e.phase) * e.ampY;
+          e.x += (desiredX - e.x) * Math.min(1, dt * 3.5);
+          e.y += (desiredY - e.y) * Math.min(1, dt * 3.5);
+          anyOnScreen = true;
+
+          // Enemy cosmetic fire
+          e.fireCooldown -= dt;
+          if (e.fireCooldown <= 0) {
+            e.fireCooldown = e.kind === 'frigate' ? 1.05 + Math.random() * 0.45 : 1.1 + Math.random() * 0.9;
+            const aimX = ship.x + 10 + (Math.random() - 0.5) * 20;
+            const aimY = ship.y + (Math.random() - 0.5) * 18;
+            const dx = aimX - e.x;
+            const dy = aimY - e.y;
+            const dist = Math.hypot(dx, dy) || 1;
+            const speed = e.kind === 'frigate' ? 155 : 175;
+            const originX = e.kind === 'frigate' ? e.x - 13 : e.x - 5;
+
+            this.lasers.push({
+              x: originX,
+              y: e.y + (e.kind === 'frigate' ? (Math.random() < 0.5 ? -3 : 3) : 0),
+              vx: (dx / dist) * speed,
+              vy: (dy / dist) * speed,
+              hostile: true,
+              heavy: e.kind === 'frigate',
+              color: e.kind === 'frigate' ? '#fb7185' : '#ef4444',
+              coreColor: '#fef08a',
+              life: 1.5,
+            });
+            this.muzzleFlashes.push({ x: originX, y: e.y, life: 0.1, color: '#fca5a5' });
+          }
+
+          // Light cosmetic smoke on frigate near end of engagement
+          if (e.kind === 'frigate' && sk.timer > sk.engageDuration * 0.65) {
+            e.smokeTimer += dt;
+            if (e.smokeTimer > 0.16) {
+              e.smokeTimer = 0;
+              this.particles.push({
+                x: e.x + (Math.random() - 0.5) * 8,
+                y: e.y - 3,
+                vx: -12,
+                vy: -8 - Math.random() * 8,
+                life: 0.45,
+                maxLife: 0.45,
+                color: Math.random() < 0.4 ? '#f97316' : '#64748b',
+              });
+            }
+          }
+        } else {
+          // Retreat off-screen right
+          const retreatSpeed = e.kind === 'frigate' ? 42 : 82;
+          e.x += retreatSpeed * dt;
+          e.y += e.retreatVy * dt;
+          if (e.x < this.bufW + 44 && e.y > -30 && e.y < this.bufH + 30) {
+            anyOnScreen = true;
+          }
+        }
+      }
+
+      // Mothership point-defense return fire during engagement
+      if (sk.phase === 'engage' && sk.enemies.length > 0) {
+        sk.mothershipFireCd -= dt;
+        if (sk.mothershipFireCd <= 0) {
+          const fireRate = Math.max(0.24, 0.52 - this.shipState.armorTier * 0.06);
+          sk.mothershipFireCd = fireRate + Math.random() * 0.2;
+          const target = sk.enemies[Math.floor(Math.random() * sk.enemies.length)];
+          const mountY = Math.random() < 0.5 ? -8 : 8;
+          const originX = ship.x + 18;
+          const originY = ship.y + mountY;
+          const dx = target.x - originX + (Math.random() - 0.5) * 10;
+          const dy = target.y - originY + (Math.random() - 0.5) * 10;
+          const dist = Math.hypot(dx, dy) || 1;
+          const speed = 215;
+
+          this.lasers.push({
+            x: originX,
+            y: originY,
+            vx: (dx / dist) * speed,
+            vy: (dy / dist) * speed,
+            hostile: false,
+            heavy: this.shipState.armorTier >= 3 && Math.random() < 0.35,
+            color: '#38bdf8',
+            coreColor: '#ffffff',
+            life: 1.4,
+          });
+          this.muzzleFlashes.push({ x: originX, y: originY, life: 0.1, color: '#bae6fd' });
+        }
+      }
+
+      if (sk.phase === 'retreat' && !anyOnScreen) {
+        this.skirmish = null;
+      }
+    }
+
     _envWeight(envId) {
       if (this.currentEnv === envId && !this.prevEnv) return 1;
       if (this.currentEnv === envId) return this.envTransition;
@@ -686,7 +1142,6 @@
       ctx.fillStyle = '#050811';
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle atmospheric band tinted by active environment
       const nebW = this._envWeight('nebula');
       const galW = this._envWeight('galaxies');
       const astW = this._envWeight('asteroids');
@@ -724,12 +1179,11 @@
           if (pulse < -0.55) continue;
         }
         ctx.fillStyle = s.color;
-        // Tier 4 Singularity drive stretches foreground stars subtly
         const streakLen = eTier >= 4 && s.speed > 26 ? 3 : eTier >= 3 && s.speed > 45 ? 2 : 1;
         ctx.fillRect(sx, sy, streakLen, 1);
       }
 
-      // Shooting stars in Void Corridor
+      // Shooting stars
       for (let i = 0; i < this.shootingStars.length; i++) {
         const st = this.shootingStars[i];
         ctx.fillStyle = '#e0f2fe';
@@ -751,7 +1205,7 @@
         ctx.restore();
       }
 
-      // 4. Amethyst Purple Nebula gas clouds
+      // 4. Amethyst Purple Nebula clouds
       if (nebW > 0.02) {
         for (let i = 0; i < this.nebulaClouds.length; i++) {
           const n = this.nebulaClouds[i];
@@ -764,7 +1218,7 @@
         }
       }
 
-      // 5. Far Asteroid Belt silhouettes (behind mothership)
+      // 5. Far Asteroid Belt silhouettes
       if (astW > 0.02) {
         ctx.save();
         ctx.globalAlpha = astW;
@@ -776,11 +1230,11 @@
         ctx.restore();
       }
 
-      // 6. Back orbital drones (behind ship when sin < 0)
+      // 6. Back orbital Drone Fabricators
       const ship = this._getShipCenter();
       this._renderDrones(ctx, ship, true);
 
-      // 7. Exhaust particles & active patrol escort fighters
+      // 7. Exhaust & spark particles + patrol escorts
       for (let i = 0; i < this.particles.length; i++) {
         const p = this.particles[i];
         ctx.save();
@@ -795,13 +1249,34 @@
       // 8. Centered Modular Mothership Sprite
       this._renderMothership(ctx, ship.x, ship.y);
 
-      // 9. Launched mission craft
-      for (let i = 0; i < this.launchedCraft.length; i++) {
-        const c = this.launchedCraft[i];
-        this._renderMicroCraft(ctx, Math.round(c.x), Math.round(c.y), c.category);
+      // 8b. Hangar Bay launch / docking flashes
+      for (let i = 0; i < this.hangarFlashes.length; i++) {
+        const f = this.hangarFlashes[i];
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, (f.life / f.maxLife) * 0.85);
+        ctx.fillStyle = f.color;
+        ctx.fillRect(ship.x + f.ox - 5, ship.y + f.oy - 1, 12, 3);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(ship.x + f.ox - 2, ship.y + f.oy, 6, 1);
+        ctx.restore();
       }
 
-      // 10. Front orbital drones
+      // 9. Launched & Returning mission squadrons
+      for (let i = 0; i < this.launchedCraft.length; i++) {
+        const c = this.launchedCraft[i];
+        if (c.age < 0) continue;
+        this._renderMicroCraft(ctx, Math.round(c.x), Math.round(c.y), c.variant, 1);
+      }
+      for (let i = 0; i < this.returningCraft.length; i++) {
+        const c = this.returningCraft[i];
+        if (c.delay > 0) continue;
+        this._renderMicroCraft(ctx, Math.round(c.x), Math.round(c.y), c.variant, -1);
+      }
+
+      // 9b. Cosmetic Skirmish Enemy Craft, Lasers & Deflection Glints
+      this._renderSkirmish(ctx);
+
+      // 10. Front orbital Drone Fabricators
       this._renderDrones(ctx, ship, false);
 
       // 11. Interactive radar scan rings
@@ -813,7 +1288,7 @@
         ctx.restore();
       }
 
-      // 12. Mid/near Asteroid Belt chunks (parallax foreground depth)
+      // 12. Foreground Asteroid Belt chunks
       if (astW > 0.02) {
         ctx.save();
         ctx.globalAlpha = astW;
@@ -825,8 +1300,117 @@
         ctx.restore();
       }
 
-      // Blit low-res pixel buffer onto responsive display canvas with nearest-neighbor scaling
       this._blitToDisplay();
+    }
+
+    _renderSkirmish(ctx) {
+      // Laser bolts
+      for (let i = 0; i < this.lasers.length; i++) {
+        const b = this.lasers[i];
+        const bx = Math.round(b.x);
+        const by = Math.round(b.y);
+        const len = b.heavy ? 6 : 4;
+        const dir = b.vx >= 0 ? 1 : -1;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(dir > 0 ? bx - len : bx, by - (b.heavy ? 1 : 0), len, b.heavy ? 3 : 1);
+        ctx.fillStyle = b.coreColor;
+        ctx.fillRect(dir > 0 ? bx - Math.ceil(len * 0.5) : bx, by, Math.ceil(len * 0.5), 1);
+      }
+
+      // Muzzle flashes
+      for (let i = 0; i < this.muzzleFlashes.length; i++) {
+        const m = this.muzzleFlashes[i];
+        ctx.fillStyle = m.color;
+        ctx.fillRect(Math.round(m.x) - 1, Math.round(m.y) - 1, 3, 3);
+      }
+
+      // Non-lethal shield deflection glints on mothership perimeter
+      for (let i = 0; i < this.shieldGlints.length; i++) {
+        const g = this.shieldGlints[i];
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.15, g.life / g.maxLife);
+        const gx = Math.round(g.x);
+        const gy = Math.round(g.y);
+        ctx.fillStyle = g.color;
+        ctx.fillRect(gx, gy - 4, 1, 9);
+        ctx.fillRect(gx - 1, gy - 5, 1, 2);
+        ctx.fillRect(gx - 1, gy + 4, 1, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(gx, gy - 1, 1, 3);
+        ctx.restore();
+      }
+
+      // Enemy craft
+      if (!this.skirmish) return;
+      for (const e of this.skirmish.enemies) {
+        const ex = Math.round(e.x);
+        const ey = Math.round(e.y);
+        if (e.kind === 'frigate') {
+          this._renderEnemyFrigate(ctx, ex, ey, e.hitFlash > 0);
+        } else {
+          this._renderEnemyFighter(ctx, ex, ey, e.hitFlash > 0);
+        }
+      }
+    }
+
+    _renderEnemyFighter(ctx, x, y, flashed) {
+      // Facing left toward mothership
+      const body = flashed ? '#ffffff' : '#991b1b';
+      const wing = flashed ? '#fef08a' : '#dc2626';
+      const trim = flashed ? '#ffffff' : '#fca5a5';
+
+      // Swept forward crimson wings
+      ctx.fillStyle = wing;
+      ctx.fillRect(x - 1, y - 3, 4, 1);
+      ctx.fillRect(x - 1, y + 3, 4, 1);
+      ctx.fillRect(x - 2, y - 2, 3, 1);
+      ctx.fillRect(x - 2, y + 2, 3, 1);
+      // Fuselage
+      ctx.fillStyle = body;
+      ctx.fillRect(x - 3, y - 1, 6, 3);
+      // Sensor slit
+      ctx.fillStyle = trim;
+      ctx.fillRect(x - 4, y, 2, 1);
+      // Rear crimson-orange engine glow
+      const flick = Math.floor(this.time * 20 + x) % 2 === 0;
+      ctx.fillStyle = flick ? '#f97316' : '#fde047';
+      ctx.fillRect(x + 3, y, flick ? 3 : 2, 1);
+    }
+
+    _renderEnemyFrigate(ctx, x, y, flashed) {
+      const dark = flashed ? '#e2e8f0' : '#3f1d2e';
+      const hull = flashed ? '#ffffff' : '#7f1d1d';
+      const plate = flashed ? '#fef08a' : '#b91c1c';
+      const accent = flashed ? '#ffffff' : '#fb7185';
+
+      // Main armored warship chassis facing left
+      ctx.fillStyle = dark;
+      ctx.fillRect(x - 13, y - 5, 25, 11);
+      ctx.fillStyle = hull;
+      ctx.fillRect(x - 11, y - 4, 22, 9);
+      ctx.fillStyle = plate;
+      ctx.fillRect(x - 8, y - 3, 16, 2);
+      ctx.fillRect(x - 8, y + 2, 16, 2);
+      // Forward twin pincer prow
+      ctx.fillStyle = plate;
+      ctx.fillRect(x - 16, y - 3, 4, 2);
+      ctx.fillRect(x - 16, y + 2, 4, 2);
+      // Bridge & crimson reactor core slits
+      ctx.fillStyle = accent;
+      ctx.fillRect(x - 5, y, 6, 1);
+      ctx.fillRect(x - 12, y - 2, 2, 1);
+      ctx.fillRect(x - 12, y + 2, 2, 1);
+      // Twin stern thrusters
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(x + 11, y - 4, 3, 3);
+      ctx.fillRect(x + 11, y + 2, 3, 3);
+      const len = 4 + (Math.floor(this.time * 18) % 3);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(x + 14, y - 3, len, 2);
+      ctx.fillRect(x + 14, y + 2, len, 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(x + 14, y - 3, 2, 1);
+      ctx.fillRect(x + 14, y + 3, 2, 1);
     }
 
     _drawPixelCircle(ctx, cx, cy, r, color) {
@@ -854,7 +1438,7 @@
     }
 
     _renderDrones(ctx, ship, behindOnly) {
-      const visibleDrones = Math.min(6, Math.max(0, this.shipState.salvageDrones));
+      const visibleDrones = Math.min(6, Math.max(0, this.shipState.droneFabricators));
       for (let i = 0; i < visibleDrones; i++) {
         const d = this.drones[i];
         const isBehind = Math.sin(d.angle) < 0;
@@ -863,10 +1447,8 @@
         const dx = Math.round(ship.x + Math.cos(d.angle) * d.rx);
         const dy = Math.round(ship.y + Math.sin(d.angle) * d.ry);
 
-        // 3x2 pixel salvage drone
         ctx.fillStyle = behindOnly ? '#64748b' : '#cbd5e1';
         ctx.fillRect(dx - 1, dy, 3, 2);
-        // Blinking amber beacon
         const blink = Math.sin(this.time * 6 + d.phase) > 0;
         ctx.fillStyle = blink ? '#f59e0b' : '#38bdf8';
         ctx.fillRect(dx, dy - 1, 1, 1);
@@ -874,50 +1456,82 @@
     }
 
     _renderPatrolEscorts(ctx, ship) {
-      // Show patrolling Viper-X fighters when space missions or hangar tier >= 2 are active
       const escorts = Math.min(
         3,
-        this.shipState.activeSpaceMissions + (this.shipState.hangarTier >= 3 ? 1 : 0)
+        this.shipState.activeSpaceMissions + (this.shipState.hangarTier >= 2 && this.shipState.fighterCount > 0 ? 1 : 0)
       );
+      const skirmishPush = this.skirmish && this.skirmish.phase === 'engage' ? 16 : 0;
       for (let i = 0; i < escorts; i++) {
-        const lane = i === 0 ? -36 : i === 1 ? 38 : -50;
-        const driftX = Math.round(Math.sin(this.time * (0.9 + i * 0.2) + i * 2) * 18);
+        const lane = i === 0 ? -34 : i === 1 ? 36 : -48;
+        const driftX = Math.round(Math.sin(this.time * (0.9 + i * 0.2) + i * 2) * 16) + skirmishPush;
         const driftY = Math.round(Math.cos(this.time * (1.3 + i * 0.25) + i) * 3);
-        this._renderMicroCraft(ctx, ship.x + 14 + driftX, ship.y + lane + driftY, 'space');
+        const variant = i === 2 ? 'heavyBomber' : i === 0 ? 'lightFighter' : 'reconDrone';
+        this._renderMicroCraft(ctx, ship.x + 14 + driftX, ship.y + lane + driftY, variant, 1);
       }
     }
 
-    _renderMicroCraft(ctx, x, y, category) {
-      if (category === 'ground') {
-        // Armored Aegis drop-pod shuttle
+    _renderMicroCraft(ctx, x, y, variant, dir = 1) {
+      const flicker = Math.floor(this.time * 18 + x) % 2 === 0;
+      const flip = dir < 0 ? -1 : 1;
+
+      if (variant === 'ground') {
+        // Armored Aegis Walker Drop-Pod
         ctx.fillStyle = '#d97706';
-        ctx.fillRect(x - 3, y - 1, 5, 3);
+        ctx.fillRect(x - 3, y - 1, 6, 3);
         ctx.fillStyle = '#e2e8f0';
         ctx.fillRect(x - 1, y - 2, 3, 1);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(x + 2, y, 1, 1);
-        // Thruster spark
+        ctx.fillStyle = '#34d399';
+        ctx.fillRect(x + flip * 2, y, 1, 1);
         ctx.fillStyle = '#fde047';
-        ctx.fillRect(x - 5, y, 2, 1);
-      } else {
-        // Viper-X delta-wing autonomous interceptor
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(x - 3, y - 2, 3, 1);
-        ctx.fillRect(x - 3, y + 2, 3, 1);
-        ctx.fillStyle = '#e2e8f0';
-        ctx.fillRect(x - 2, y - 1, 6, 3);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(x + 2, y, 2, 1);
-        // Jet flicker
-        const flicker = Math.floor(this.time * 18 + x) % 2 === 0;
-        ctx.fillStyle = flicker ? '#7dd3fc' : '#ffffff';
-        ctx.fillRect(x - 5 - (flicker ? 1 : 0), y, flicker ? 3 : 2, 1);
+        ctx.fillRect(x - flip * 4 - (flip < 0 ? 1 : 0), y, 2, 1);
+        return;
       }
+
+      if (variant === 'heavyBomber') {
+        // Twin-engine Heavy Bomber wing
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x - 3, y - 3, 5, 1);
+        ctx.fillRect(x - 3, y + 3, 5, 1);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(x - 3, y - 2, 7, 5);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(x - 1, y - 1, 3, 3);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(x + flip * 3, y, 2, 1);
+        // Twin jet plumes
+        ctx.fillStyle = flicker ? '#7dd3fc' : '#ffffff';
+        const jetX = flip > 0 ? x - 6 : x + 4;
+        ctx.fillRect(jetX, y - 1, 2, 1);
+        ctx.fillRect(jetX, y + 1, 2, 1);
+        return;
+      }
+
+      if (variant === 'reconDrone') {
+        // Nimble Recon Drone dart
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(x - 2, y - 1, 4, 3);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(x + flip * 2, y, 1, 1);
+        ctx.fillStyle = flicker ? '#67e8f9' : '#ffffff';
+        ctx.fillRect(flip > 0 ? x - 4 : x + 2, y, 2, 1);
+        return;
+      }
+
+      // Default: Light Fighter delta-wing interceptor
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(x - 2, y - 2, 3, 1);
+      ctx.fillRect(x - 2, y + 2, 3, 1);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(x - 2, y - 1, 6, 3);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(x + (flip > 0 ? 2 : -3), y, 2, 1);
+      ctx.fillStyle = flicker ? '#7dd3fc' : '#ffffff';
+      ctx.fillRect(flip > 0 ? x - 5 - (flicker ? 1 : 0) : x + 4, y, flicker ? 3 : 2, 1);
     }
 
     /**
      * Modular pixel-art Mothership (`ARK-09 // NOMAD`).
-     * Visibly evolves across Armor (1-4), Engines (1-4), Sensors (1-4), and Hangar (1-4).
+     * Visibly evolves across Hull Armor (1-4), Hangar Bays (1-4), Engine Matrix (1-4), and Sensors (1-4).
      */
     _renderMothership(ctx, cx, cy) {
       const { armorTier, engineTier, sensorTier, hangarTier } = this.shipState;
@@ -931,10 +1545,10 @@
       const fastFlicker = Math.floor(this.time * 24) % 3;
 
       // =========================================================
-      // 1. ENGINE PLUMES & PROPULSION MODULE (Rear: x < -22)
+      // 1. ENGINE MATRIX & THRUSTER TRAILS (Rear: x < -22)
       // =========================================================
       if (engineTier === 1) {
-        // Single sputtering amber ion thruster
+        // Tier 1: Single engine flare
         r(-32, -3, 6, 7, '#334155');
         r(-33, -2, 2, 5, '#475569');
         const len = 7 + fastFlicker * 3;
@@ -942,53 +1556,50 @@
         r(-33 - Math.floor(len * 0.7), -1, Math.floor(len * 0.7), 3, '#f59e0b');
         r(-33 - Math.floor(len * 0.35), 0, Math.floor(len * 0.35), 1, '#fef08a');
       } else if (engineTier === 2) {
-        // Twin stacked fusion nacelles
-        r(-34, -8, 10, 5, '#334155');
-        r(-34, 4, 10, 5, '#334155');
-        r(-35, -7, 2, 3, '#64748b');
-        r(-35, 5, 2, 3, '#64748b');
+        // Tier 2: Dual thruster nacelles & twin plasma trails
+        r(-34, -9, 10, 5, '#334155');
+        r(-34, 5, 10, 5, '#334155');
+        r(-33, -8, 7, 1, '#94a3b8');
+        r(-33, 8, 7, 1, '#475569');
+        r(-35, -8, 2, 3, '#64748b');
+        r(-35, 6, 2, 3, '#64748b');
         r(-32, -3, 6, 7, '#1e293b');
-        const len = 11 + fastFlicker * 4;
-        for (const ey of [-6, 6]) {
+        const len = 13 + fastFlicker * 4;
+        for (const ey of [-7, 7]) {
           r(-35 - len, ey - 1, len, 3, '#0284c7');
-          r(-35 - Math.floor(len * 0.7), ey, Math.floor(len * 0.7), 1, '#7dd3fc');
-          r(-35 - 4, ey, 4, 1, '#ffffff');
+          r(-35 - Math.floor(len * 0.72), ey, Math.floor(len * 0.72), 1, '#7dd3fc');
+          r(-35 - 5, ey, 5, 1, '#ffffff');
         }
       } else if (engineTier === 3) {
-        // Quad-cluster vector drive banks + glowing radiator fins
+        // Tier 3: Quad-cluster vector drive banks + glowing radiator fins
         r(-36, -11, 12, 5, '#334155');
         r(-36, 7, 12, 5, '#334155');
         r(-34, -5, 10, 11, '#1e293b');
         r(-37, -10, 2, 3, '#94a3b8');
         r(-37, 8, 2, 3, '#94a3b8');
         r(-36, -3, 2, 7, '#64748b');
-        // Heat radiator glow vents
         r(-31, -9, 4, 1, '#f59e0b');
         r(-31, 9, 4, 1, '#f59e0b');
-        const len = 16 + fastFlicker * 5;
+        const len = 17 + fastFlicker * 5;
         for (const ey of [-9, -1, 1, 9]) {
           r(-37 - len, ey, len, 2, '#0ea5e9');
           r(-37 - Math.floor(len * 0.68), ey, Math.floor(len * 0.68), 1, '#67e8f9');
           r(-37 - 5, ey, 5, 1, '#ffffff');
         }
-        // Shock diamond
         r(-37 - Math.floor(len * 0.5), -1, 2, 3, '#e0f2fe');
       } else {
         // Tier 4: Singularity overdrive ring + twin warp pods
         r(-39, -14, 14, 5, '#334155');
         r(-39, 10, 14, 5, '#334155');
         r(-36, -9, 12, 19, '#1e293b');
-        // Glowing singularity ring around stern
         r(-42, -12, 3, 25, '#0f172a');
         r(-43, -11, 2, 23, '#38bdf8');
         r(-42, -9, 1, 19, '#e0f2fe');
-        // Animated overdrive energy core
         const len = 24 + fastFlicker * 6;
         r(-43 - len, -5, len, 11, '#0369a1');
         r(-43 - Math.floor(len * 0.8), -3, Math.floor(len * 0.8), 7, '#0ea5e9');
         r(-43 - Math.floor(len * 0.55), -2, Math.floor(len * 0.55), 5, '#7dd3fc');
         r(-43 - Math.floor(len * 0.3), -1, Math.floor(len * 0.3), 3, '#ffffff');
-        // Warp pod twin plumes
         for (const ey of [-12, 12]) {
           r(-40 - Math.floor(len * 0.7), ey, Math.floor(len * 0.7), 2, '#c084fc');
           r(-40 - 7, ey, 7, 1, '#ffffff');
@@ -996,39 +1607,46 @@
       }
 
       // =========================================================
-      // 2. HANGAR BAYS & CARRIER MODULES (Ventral / Dorsal)
+      // 2. HANGAR BAYS & SIDE POD WINGS (Dorsal / Ventral)
       // =========================================================
       if (hangarTier === 1) {
-        // Compact ventral maintenance hatch
+        // Tier 1: Compact ventral maintenance hatch
         r(-12, 7, 16, 4, '#273447');
         r(-10, 9, 10, 2, '#111827');
         r(-8, 9, 6, 1, '#f59e0b');
       } else if (hangarTier === 2) {
-        // Side-mounted ventral launch bay pod
-        r(-16, 7, 24, 7, '#334155');
-        r(-15, 8, 22, 1, '#64748b');
-        r(-12, 10, 16, 3, '#0f172a');
-        // Illuminated landing strip lights
-        r(-10 + pulse * 2, 11, 2, 1, '#38bdf8');
-        r(-4 + pulse * 2, 11, 2, 1, '#38bdf8');
-        r(2, 11, 2, 1, '#f59e0b');
+        // Tier 2: Symmetrical Side Hangar Pod Wings (dorsal + ventral wing pods)
+        // Connecting pylons
+        r(-10, -10, 14, 4, '#1e293b');
+        r(-10, 7, 14, 4, '#1e293b');
+        // Dorsal hangar pod wing
+        r(-16, -15, 24, 6, '#334155');
+        r(-15, -15, 22, 1, '#94a3b8');
+        r(-12, -13, 16, 3, '#0b1120');
+        r(-10 + pulse * 2, -12, 2, 1, '#38bdf8');
+        r(-2 + pulse * 2, -12, 2, 1, '#38bdf8');
+        // Ventral hangar pod wing
+        r(-16, 10, 24, 6, '#334155');
+        r(-15, 15, 22, 1, '#475569');
+        r(-12, 11, 16, 3, '#0b1120');
+        r(-10 + pulse * 2, 12, 2, 1, '#f59e0b');
+        r(-2 + pulse * 2, 12, 2, 1, '#38bdf8');
       } else if (hangarTier === 3) {
-        // Dual dorsal & ventral flight decks with visible docked micro-fighters
-        r(-18, -14, 28, 6, '#334155');
-        r(-17, -13, 26, 1, '#94a3b8');
-        r(-14, -12, 20, 3, '#0b1120');
+        // Tier 3: Dual Armored Flight Decks with visible docked micro-fighters
+        r(-18, -15, 28, 7, '#334155');
+        r(-17, -15, 26, 1, '#cbd5e1');
+        r(-14, -13, 20, 4, '#0b1120');
 
-        r(-18, 8, 28, 7, '#334155');
-        r(-17, 14, 26, 1, '#475569');
+        r(-18, 9, 28, 7, '#334155');
+        r(-17, 15, 26, 1, '#475569');
         r(-14, 10, 20, 4, '#0b1120');
 
         // Docked fighter silhouettes inside bays
-        r(-11, -11, 4, 1, '#cbd5e1');
-        r(-3, -11, 4, 1, '#cbd5e1');
+        r(-11, -12, 4, 1, '#cbd5e1');
+        r(-3, -12, 4, 1, '#cbd5e1');
         r(-10, 11, 4, 1, '#cbd5e1');
         r(-2, 11, 4, 1, '#cbd5e1');
 
-        // Animated launch rail chase lights
         const chase = Math.floor(this.time * 8) % 4;
         r(-12 + chase * 5, -10, 2, 1, '#38bdf8');
         r(-12 + chase * 5, 13, 2, 1, '#f59e0b');
@@ -1042,17 +1660,14 @@
         r(-20, 18, 32, 1, '#64748b');
         r(-18, 11, 28, 6, '#090e1a');
 
-        // Structural gantry ribs
         for (const gx of [-14, -4, 6]) {
           r(gx, -18, 2, 3, '#64748b');
           r(gx, 16, 2, 3, '#64748b');
         }
-        // Docked squadron wings
         for (const gx of [-15, -7, 1]) {
           r(gx, -14, 5, 2, '#e2e8f0');
           r(gx, 13, 5, 2, '#e2e8f0');
         }
-        // Launch rail chase lights
         const chase = Math.floor(this.time * 10) % 5;
         r(-16 + chase * 6, -11, 3, 1, '#22d3ee');
         r(-16 + chase * 6, 16, 3, 1, '#f59e0b');
@@ -1061,25 +1676,23 @@
       // =========================================================
       // 3. CORE MOTHERSHIP HULL & ARMOR PLATING (Tier 1 -> 4)
       // =========================================================
-      // Base structural spine
       r(-26, -6, 52, 13, '#1e293b');
       r(-24, -5, 48, 11, '#334155');
 
       if (armorTier === 1) {
-        // Weathered skeletal frame with exposed truss gaps
+        // Tier 1: Baseline adrift skeletal chassis with exposed truss ribs
         r(-22, -4, 42, 9, '#475569');
-        r(-18, -2, 34, 5, '#1e293b'); // exposed internal rib trough
+        r(-18, -2, 34, 5, '#1e293b');
         for (const tx of [-15, -9, -3, 3, 9]) {
-          r(tx, -3, 2, 7, '#64748b'); // exposed ribs
+          r(tx, -3, 2, 7, '#64748b');
         }
-        // Minimal nose cowling
         r(20, -4, 8, 9, '#64748b');
         r(28, -2, 4, 5, '#94a3b8');
       } else if (armorTier === 2) {
-        // Riveted composite ceramic-steel side plates
+        // Tier 2: Reinforced hull silhouette (composite ceramic-steel plates)
         r(-24, -7, 46, 15, '#475569');
-        r(-22, -6, 42, 2, '#94a3b8'); // top bevel highlight
-        r(-22, 6, 42, 2, '#1e293b'); // bottom shadow
+        r(-22, -6, 42, 2, '#94a3b8');
+        r(-22, 6, 42, 2, '#1e293b');
         r(-18, -4, 34, 9, '#64748b');
         // Industrial hazard stripes
         r(-14, -4, 2, 9, '#d97706');
@@ -1088,33 +1701,43 @@
         r(20, -6, 10, 13, '#7c8ea6');
         r(30, -3, 5, 7, '#cbd5e1');
       } else if (armorTier === 3) {
-        // Heavy angled reactive ablative armor wings & dorsal spine fin
+        // Tier 3: Heavy armor plating + glowing core lighting accents
         r(-26, -8, 50, 17, '#475569');
         r(-24, -7, 46, 15, '#64748b');
         r(-20, -6, 38, 2, '#cbd5e1');
-        // Swept ablative armor cheek plates
-        r(-12, -11, 24, 4, '#64748b');
-        r(-10, -11, 20, 1, '#e2e8f0');
-        r(-12, 8, 24, 4, '#475569');
-        // Amber tactical markings & seam bolts
-        r(-6, -9, 10, 1, '#f59e0b');
-        r(-6, 9, 10, 1, '#f59e0b');
+        // Swept heavy ablative armor cheek plates
+        r(-13, -11, 26, 4, '#64748b');
+        r(-11, -11, 22, 1, '#e2e8f0');
+        r(-13, 8, 26, 4, '#475569');
+        // Glowing core lighting accents along spine & reactor conduits
+        const coreGlow = pulse ? '#38bdf8' : '#0ea5e9';
+        r(-18, -3, 18, 1, coreGlow);
+        r(-18, 3, 18, 1, coreGlow);
+        r(-14, -9, 12, 1, '#22d3ee');
+        r(-14, 9, 12, 1, '#22d3ee');
+        // Amber tactical markings
+        r(-6, -10, 10, 1, '#f59e0b');
+        r(-6, 10, 10, 1, '#f59e0b');
         // Armored angular prow beak
         r(22, -7, 10, 15, '#94a3b8');
         r(32, -4, 6, 9, '#cbd5e1');
         r(38, -2, 3, 5, '#e2e8f0');
       } else {
-        // Tier 4: Dreadnought Aegis Carapace + plasma shield pylons
+        // Tier 4: Dreadnought Aegis Carapace + core conduits + shield pylons
         r(-28, -9, 54, 19, '#334155');
         r(-26, -8, 50, 17, '#64748b');
         r(-24, -7, 46, 3, '#cbd5e1');
         r(-24, 6, 46, 2, '#1e293b');
-        // Twin armored sponsons with gold-brass trim
+        // Twin armored sponsons with brass & cyan core lighting
         r(-14, -12, 30, 5, '#7c8ea6');
         r(-12, -12, 26, 1, '#f8fafc');
         r(-10, -10, 20, 1, '#f59e0b');
         r(-14, 8, 30, 5, '#475569');
         r(-10, 10, 20, 1, '#d97706');
+        // Glowing core lighting strips
+        const coreGlow = pulse ? '#67e8f9' : '#38bdf8';
+        r(-20, -3, 22, 1, coreGlow);
+        r(-20, 3, 22, 1, coreGlow);
         // Heavy dreadnought prow
         r(24, -8, 12, 17, '#94a3b8');
         r(36, -5, 6, 11, '#e2e8f0');
@@ -1122,7 +1745,6 @@
         // Glowing Aegis shield emitter pylons
         r(16, -13, 3, 2, '#38bdf8');
         r(16, 12, 3, 2, '#38bdf8');
-        // Subtle shimmering shield arc along prow
         if (Math.sin(this.time * 4) > -0.2) {
           ctx.save();
           ctx.globalAlpha = 0.35 + Math.sin(this.time * 5) * 0.2;
@@ -1136,60 +1758,60 @@
       // =========================================================
       // 4. CENTRAL AI CORE BRIDGE & RUNNING LIGHTS
       // =========================================================
-      // Command spine turret
       r(4, -5, 12, 11, '#1e293b');
       r(5, -4, 10, 9, '#334155');
-      // Sentient AI Core Optic (glowing cyan eye)
+      // Sentient AI Core Optic (brightens with higher armor/core tiers)
       r(8, -2, 6, 5, '#0c4a6e');
-      r(9, -1, 4, 3, '#38bdf8');
+      r(9, -1, 4, 3, armorTier >= 3 ? '#22d3ee' : '#38bdf8');
       r(10 + pulse, 0, 2, 1, '#ffffff');
 
-      // Hull micro-windows & running lights
+      // Point-defense micro-turrets visible on forward flanks
+      r(16, -7, 4, 2, '#94a3b8');
+      r(16, 6, 4, 2, '#94a3b8');
+
+      // Hull micro-windows & nav strobes
       r(-2, -1, 3, 1, '#7dd3fc');
       r(-7, 1, 2, 1, '#fde047');
-      r(-20, -5, 1, 1, slowPulse ? '#ef4444' : '#7f1d1d'); // port red strobe
-      r(-20, 6, 1, 1, slowPulse ? '#22c55e' : '#14532d'); // starboard green strobe
+      r(-20, -5, 1, 1, slowPulse ? '#ef4444' : '#7f1d1d');
+      r(-20, 6, 1, 1, slowPulse ? '#22c55e' : '#14532d');
 
       // =========================================================
       // 5. FORWARD SENSOR ARRAY (Bow: x > 30)
       // =========================================================
       const bowX = armorTier === 1 ? 32 : armorTier === 2 ? 35 : armorTier === 3 ? 41 : 45;
+      // Also visually extend sensor mast if armorTier >= 3 even if sensors are still T1/T2
+      const effectiveSensorTier = Math.max(sensorTier, armorTier >= 3 ? 3 : 1);
 
-      if (sensorTier === 1) {
-        // Stubby telemetry antenna
+      if (effectiveSensorTier === 1) {
         r(bowX, 0, 6, 1, '#94a3b8');
         r(bowX + 6, 0, 1, 1, slowPulse ? '#f59e0b' : '#78350f');
-      } else if (sensorTier === 2) {
-        // Dual-prong radar dish & lidar emitter
+      } else if (effectiveSensorTier === 2) {
         r(bowX, -3, 3, 7, '#64748b');
         r(bowX + 3, -2, 7, 1, '#cbd5e1');
         r(bowX + 3, 2, 7, 1, '#cbd5e1');
         r(bowX + 10, -2, 1, 1, pulse ? '#38bdf8' : '#0284c7');
         r(bowX + 10, 2, 1, 1, pulse ? '#38bdf8' : '#0284c7');
-      } else if (sensorTier === 3) {
-        // Extended forked deep-space interferometry array
+      } else if (effectiveSensorTier === 3) {
+        // Tier 3: Extended forward sensor array with animated telemetry pulse
         r(bowX, -4, 4, 9, '#64748b');
         r(bowX + 4, -4, 11, 2, '#94a3b8');
         r(bowX + 4, 3, 11, 2, '#94a3b8');
         r(bowX + 4, 0, 15, 1, '#cbd5e1');
-        // Animated traveling telemetry pulse
         const nodePos = Math.floor(this.time * 10) % 10;
         r(bowX + 5 + nodePos, 0, 2, 1, '#22d3ee');
         r(bowX + 15, -4, 2, 1, '#38bdf8');
         r(bowX + 15, 4, 2, 1, '#38bdf8');
       } else {
-        // Tier 4: Sovereign AI Quantum-Telemetry Spire + holographic scan arcs
+        // Tier 4: Quantum-Telemetry Spire + holographic scan arcs
         r(bowX, -5, 5, 11, '#94a3b8');
         r(bowX + 5, -5, 13, 2, '#cbd5e1');
         r(bowX + 5, 4, 13, 2, '#cbd5e1');
         r(bowX + 5, -1, 19, 3, '#64748b');
         r(bowX + 7, 0, 18, 1, '#e0f2fe');
         r(bowX + 24, 0, 3, 1, '#22d3ee');
-        // Animated quantum emitter nodes
         const wave = Math.floor(this.time * 12) % 3;
         r(bowX + 18, -5, 2, 2, '#38bdf8');
         r(bowX + 18, 4, 2, 2, '#38bdf8');
-        // Holographic forward scan arcs
         ctx.save();
         ctx.globalAlpha = 0.55;
         const arcOff = 29 + wave * 3;
@@ -1208,7 +1830,6 @@
 
       dCtx.imageSmoothingEnabled = false;
 
-      // Aspect-preserving cover scale so pixel squares remain uniform 1:1 with zero stretch
       const scale = Math.max(dW / sW, dH / sH);
       const drawW = Math.ceil(sW * scale);
       const drawH = Math.ceil(sH * scale);

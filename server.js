@@ -50,7 +50,8 @@ app.get('/api/state', resolvePlayerMiddleware, (req, res) => {
       recap &&
       (recap.elapsedMs >= 5000 ||
         recap.completedMissions.length > 0 ||
-        recap.totalFabricated > 0);
+        recap.totalFabricated > 0 ||
+        recap.aiCoresGained > 0);
 
     res.json({
       ok: true,
@@ -86,6 +87,7 @@ app.post('/api/action', resolvePlayerMiddleware, (req, res) => {
         error: result.error,
         state,
         serverTime: now,
+        recap: result.liveRecap || null,
       });
     }
 
@@ -94,6 +96,7 @@ app.post('/api/action', resolvePlayerMiddleware, (req, res) => {
       message: result.message || 'Action applied.',
       state,
       serverTime: now,
+      recap: result.liveRecap || null,
       offlineRecap: result.simulatedRecap || null,
     });
   } catch (err) {

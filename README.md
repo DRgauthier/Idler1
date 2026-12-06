@@ -11,10 +11,27 @@ npm start
 
 Runs on `http://localhost:3002` by default (override via `PORT`). Compatible with Windows `website_launch.bat` / `website_stop.bat` scripts using `npm start` or `node server.js`.
 
-## Architecture (Milestone 1)
+## Architecture & Milestones
 
+### Milestone 1 — Core Foundation
 - **Server (`server.js`)**: Node.js + Express serving static assets and REST endpoints (`/api/health`, `/api/state`, `/api/action`, `/api/sync`).
-- **Auth (`lib/auth.js`)**: Decodes the base64url payload of `Cf-Access-Jwt-Assertion` for Cloudflare Zero Trust email identity. Automatically falls back to `dev-tester@rgfamily.app` when accessed directly via `localhost` / `127.0.0.1` without Cloudflare edge headers.
-- **Persistence & Offline Catch-Up (`lib/storage.js`, `lib/gameEngine.js`)**: Stores per-player JSON saves in `data/saves/<sanitized_email>.json` with `lastUpdatedAt` timestamps. Calculates elapsed offline time on reconnect to advance passive yields, active missions, and fabrication queues, displaying a "Welcome Back" recap banner.
-- **Pixel-Art Renderer (`public/js/pixelRenderer.js`)**: Low-resolution offscreen pixel buffer (`480x270` landscape / `270x480` portrait) blitted with `imageSmoothingEnabled = false` and CSS `image-rendering: pixelated`. Features a centered modular mothership sprite (Tiers 1–4 across Armor, Engines, Sensors, Hangar) and 4 cycling parallax environments (Starfield, Amethyst Purple Nebula, Distant Galaxies, Asteroid Belt).
-- **Responsive Touch & Pointer HUD (`public/index.html`, `public/css/styles.css`, `public/js/app.js`)**: Safe-area padding (`viewport-fit=cover`), `touch-action: manipulation`, 44px+ hit targets, collapsible desktop/mobile HUD tabs (`Missions`, `Hangar`, `Upgrades`, `Log`), and an in-browser **DEV** sandbox panel for toggling ship upgrade tiers, space environments, and offline catch-up simulation.
+- **Auth (`lib/auth.js`)**: Decodes the base64url payload of `Cf-Access-Jwt-Assertion` for Cloudflare Zero Trust email identity. Automatically falls back to `dev-tester@rgfamily.app` when accessed directly via `localhost` / `127.0.0.1`.
+- **Persistence & Offline Catch-Up (`lib/storage.js`, `lib/gameEngine.js`)**: Stores per-player atomic JSON saves in `data/saves/<sanitized_email>.json` with `lastUpdatedAt` timestamps and seamless schema migration (`v1 → v2`).
+
+### Milestone 2 — Economy, Missions, Hull Progression & Cosmetic Skirmishes
+- **Economy & Unit Fabrication**:
+  - Primary resources `Materials` (`MAT`) and `Credits` (`CRD`), plus rare `AI Core Fragments` (`CORE`).
+  - **Hangar & Fabrication** panel manufactures units with Materials tied to Mothership Hangar Bay capacity (`12 + (hangarTier - 1) * 8`):
+    - *Drone Fabricators*: Passively generate Materials per second (`+0.8 MAT/s`, boosted by AI Core Auto-Forge).
+    - *Fighter Squadrons*: `Recon Drones`, `Light Fighters`, and `Heavy Bombers` for Space Operations.
+    - *Boarding / Ground Walkers*: `Scout Units`, `Heavy Walkers`, and `Infiltration Drones` for Ground & Station Infiltrations.
+  - Sequential fabrication queue with live progress bars, offline completion, and cancel-with-refund support.
+- **Mission Dispatch & Resolution**:
+  - **Space Operations** (`Sector Perimeter Patrol`, `Asteroid Belt Mining`, `Deep Void Recon`, `Corsair Supply Strike`): Require Fighter Squadrons; reward Materials & Credits.
+  - **Ground & Station Infiltrations** (`Derelict Station Sweep`, `Planetary Outpost Breach`, `Orbital Vault Infiltration`, `Planetary Citadel Extraction`): Require Ground Walkers; reward Credits & AI Core Fragments.
+  - Timers scale from 30s up to 5m (reduced by Engine Matrix), with Risk Profiles (`Low` → `High`) and deterministic server-side resolution synced to `lastUpdatedAt` across sessions and offline catch-up.
+- **Visual Hull Progression & Cosmetic Skirmish Eye Candy (`public/js/pixelRenderer.js`)**:
+  - Mothership pixel-art canvas visibly upgrades across **Hull Armor**, **Hangar Bays**, **Engine Matrix**, and **Forward Sensor Array** (Tier 1 adrift chassis + single ion flare → Tier 2 side hangar pod wings, dual thruster trails & reinforced hull → Tier 3 heavy armor plating, core lighting accents & extended forward sensor array → Tier 4 Aegis dreadnought carapace).
+  - Fighter squadrons and drop-pods animate **launching** from and **docking** back into hangar bays on mission dispatch and completion.
+  - Periodic **cosmetic, zero-damage background skirmishes** scale with ship progression (1–2 enemy fighters early on, up to larger fighter wings + a small enemy frigate) exchanging pixel laser fire and shield deflection glints with zero hull damage or unit cost. Previewable on demand via the **DEV** sandbox panel.
+- **Responsive Touch & Desktop HUD**: Safe-area padding (`viewport-fit=cover`), `touch-action: manipulation`, 44px+ hit targets, and collapsible HUD drawers (`Missions`, `Hangar`, `Upgrades`, `Log`) across iPhone, iPad, and desktop.
