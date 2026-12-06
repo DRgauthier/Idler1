@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#050811" />
+  <meta
+    name="description"
+    content="Idler1 — Autonomous machine fleet deep-space idle game hosted on the RG Family Hub."
+  />
+  <title>Idler1 // ARK-09 NOMAD — Autonomous Fleet Command</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="app-root" class="app-shell">
+    <!-- Full-bleed responsive pixel-art space viewport -->
+    <canvas
+      id="space-canvas"
+      class="space-canvas"
+      aria-label="Deep space view of autonomous mothership ARK-09 NOMAD"
+    ></canvas>
+
+    <!-- Top Telemetry Bar (respects iOS notch / Dynamic Island safe areas) -->
+    <header class="top-hud" role="banner">
+      <div class="hud-brand-group">
+        <div class="ship-title-row">
+          <h1 id="ship-name" class="ship-name">ARK-09 // NOMAD</h1>
+          <span id="sector-pill" class="sector-pill" title="Current Deep-Space Sector">
+            Void Corridor
+          </span>
+        </div>
+        <div class="homeland-track" aria-label="Journey to Homeland ORIGIN-PRIME">
+          <span class="homeland-label">ORIGIN-PRIME</span>
+          <div class="homeland-bar-bg">
+            <div id="homeland-bar-fill" class="homeland-bar-fill" style="width: 0%"></div>
+          </div>
+          <span id="homeland-distance" class="homeland-distance">12,400 LY</span>
+        </div>
+      </div>
+
+      <div class="hud-telemetry-group">
+        <div class="resource-chip" title="Salvaged Alloys & Materials">
+          <span class="res-tag res-mat">MAT</span>
+          <span id="res-materials" class="res-value">0</span>
+          <span id="rate-materials" class="res-rate">+0.0/s</span>
+        </div>
+        <div class="resource-chip" title="Encrypted Galactic Credits">
+          <span class="res-tag res-crd">CRD</span>
+          <span id="res-credits" class="res-value">0</span>
+          <span id="rate-credits" class="res-rate">+0.0/s</span>
+        </div>
+        <div class="hud-actions-group">
+          <span id="player-identity" class="player-badge" title="Authenticated Player">
+            connecting...
+          </span>
+          <button
+            id="btn-toggle-dev"
+            class="icon-btn dev-toggle-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="dev-panel"
+            title="Toggle Dev Test Controls"
+          >
+            DEV
+          </button>
+          <button
+            id="btn-toggle-desktop-hud"
+            class="icon-btn desktop-only-btn"
+            type="button"
+            aria-expanded="true"
+            aria-controls="hud-drawer"
+            title="Collapse or Expand Command Console"
+          >
+            HUD
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Offline Catch-Up "Welcome Back" Recap Banner -->
+    <section
+      id="welcome-banner"
+      class="welcome-banner hidden"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="welcome-header">
+        <div class="welcome-title-wrap">
+          <span class="welcome-kicker">AUTONOMOUS LOG RECAP</span>
+          <strong id="welcome-elapsed" class="welcome-elapsed">Welcome back — Offline for 0m</strong>
+        </div>
+        <button id="btn-dismiss-welcome" class="btn-secondary compact-btn" type="button">
+          Acknowledge
+        </button>
+      </div>
+      <div id="welcome-metrics" class="welcome-metrics"></div>
+    </section>
+
+    <!-- Dev Sandbox Controls (Milestone 1 Ship Tier & Environment Tester) -->
+    <aside
+      id="dev-panel"
+      class="dev-panel hidden"
+      aria-label="Developer Test Controls"
+    >
+      <div class="dev-panel-header">
+        <span class="dev-title">DEV SANDBOX // SHIP &amp; SECTOR TESTER</span>
+        <button id="btn-close-dev" class="btn-ghost mini-close-btn" type="button" aria-label="Close Dev Panel">
+          ✕
+        </button>
+      </div>
+
+      <div class="dev-section">
+        <span class="dev-label">Mothership Visual Upgrade Tiers (T1–T4)</span>
+        <div class="dev-tier-grid">
+          <button id="dev-armor" class="dev-btn" type="button" data-module="armorTier">
+            Armor: <strong>T1</strong>
+          </button>
+          <button id="dev-engine" class="dev-btn" type="button" data-module="engineTier">
+            Engines: <strong>T1</strong>
+          </button>
+          <button id="dev-sensor" class="dev-btn" type="button" data-module="sensorTier">
+            Sensors: <strong>T1</strong>
+          </button>
+          <button id="dev-hangar" class="dev-btn" type="button" data-module="hangarTier">
+            Hangar: <strong>T1</strong>
+          </button>
+        </div>
+        <div class="dev-row">
+          <button id="dev-max-ship" class="dev-btn accent-cyan" type="button">Max All T4</button>
+          <button id="dev-min-ship" class="dev-btn" type="button">Reset All T1</button>
+          <button id="dev-ping-scan" class="dev-btn" type="button">Scan Ping</button>
+        </div>
+      </div>
+
+      <div class="dev-section">
+        <span class="dev-label">Deep-Space Parallax Environment</span>
+        <div class="dev-env-grid" id="dev-env-buttons">
+          <button class="dev-btn" type="button" data-env="starfield">Starfield</button>
+          <button class="dev-btn" type="button" data-env="nebula">Purple Nebula</button>
+          <button class="dev-btn" type="button" data-env="galaxies">Galaxies</button>
+          <button class="dev-btn" type="button" data-env="asteroids">Asteroids</button>
+        </div>
+        <div class="dev-row">
+          <button id="dev-toggle-autocycle" class="dev-btn" type="button">Auto-Cycle: ON</button>
+          <button id="dev-grant-res" class="dev-btn accent-amber" type="button">+500 MAT / CRD</button>
+          <button id="dev-sim-offline" class="dev-btn accent-cyan" type="button">Sim +15m Offline</button>
+          <button id="dev-reset-save" class="dev-btn danger-btn" type="button">Reset Save</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Toast feedback banner -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Collapsible Command HUD Drawer (Right dock on Desktop/iPad Landscape; Bottom sheet on Mobile/Portrait) -->
+    <main id="hud-drawer" class="hud-drawer" aria-label="Fleet Command Console">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <h2 id="drawer-heading" class="drawer-heading">Missions</h2>
+          <span id="drawer-subtitle" class="drawer-subtitle">Dispatch autonomous squadrons</span>
+        </div>
+        <button
+          id="btn-collapse-drawer"
+          class="btn-ghost drawer-collapse-btn"
+          type="button"
+          aria-label="Collapse Command Panel"
+        >
+          Collapse ▾
+        </button>
+      </div>
+
+      <!-- Desktop Tabs inside drawer header -->
+      <nav class="desktop-tabs" role="tablist" aria-label="Command Panels">
+        <button class="tab-btn active" role="tab" type="button" data-tab="missions" aria-selected="true">
+          <span>Missions</span>
+          <span id="badge-missions-desk" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab-btn" role="tab" type="button" data-tab="hangar" aria-selected="false">
+          <span>Hangar</span>
+          <span id="badge-hangar-desk" class="tab-badge hidden">0</span>
+        </button>
+        <button class="tab-btn" role="tab" type="button" data-tab="upgrades" aria-selected="false">
+          <span>Upgrades</span>
+        </button>
+        <button class="tab-btn" role="tab" type="button" data-tab="log" aria-selected="false">
+          <span>Log</span>
+        </button>
+      </nav>
+
+      <!-- Scrollable Tab Content Panels -->
+      <div class="drawer-body" id="drawer-body">
+        <section id="panel-missions" class="tab-panel active" role="tabpanel"></section>
+        <section id="panel-hangar" class="tab-panel" role="tabpanel"></section>
+        <section id="panel-upgrades" class="tab-panel" role="tabpanel"></section>
+        <section id="panel-log" class="tab-panel" role="tabpanel"></section>
+      </div>
+    </main>
+
+    <!-- Mobile / iPad Portrait Bottom Tab Bar (Safe-area aware, >= 44px hit targets) -->
+    <nav class="mobile-tab-bar" role="tablist" aria-label="Mobile Command Navigation">
+      <button class="mobile-tab-btn" role="tab" type="button" data-tab="missions" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">✦</span>
+        <span class="tab-label">Missions</span>
+        <span id="badge-missions-mob" class="tab-badge hidden">0</span>
+      </button>
+      <button class="mobile-tab-btn" role="tab" type="button" data-tab="hangar" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">⬡</span>
+        <span class="tab-label">Hangar</span>
+        <span id="badge-hangar-mob" class="tab-badge hidden">0</span>
+      </button>
+      <button class="mobile-tab-btn" role="tab" type="button" data-tab="upgrades" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">▲</span>
+        <span class="tab-label">Upgrades</span>
+      </button>
+      <button class="mobile-tab-btn" role="tab" type="button" data-tab="log" aria-selected="false">
+        <span class="tab-icon" aria-hidden="true">≡</span>
+        <span class="tab-label">Log</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="/js/pixelRenderer.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

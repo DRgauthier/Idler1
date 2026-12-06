@@ -1,0 +1,16 @@
+{
+  "name": "idler1",
+  "version": "0.1.0",
+  "description": "Idler1 - Autonomous Machine Fleet Deep-Space Idle Game for RG Family Hub",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
