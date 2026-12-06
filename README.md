@@ -35,3 +35,13 @@ Runs on `http://localhost:3002` by default (override via `PORT`). Compatible wit
   - Fighter squadrons and drop-pods animate **launching** from and **docking** back into hangar bays on mission dispatch and completion.
   - Periodic **cosmetic, zero-damage background skirmishes** scale with ship progression (1–2 enemy fighters early on, up to larger fighter wings + a small enemy frigate) exchanging pixel laser fire and shield deflection glints with zero hull damage or unit cost. Previewable on demand via the **DEV** sandbox panel.
 - **Responsive Touch & Desktop HUD**: Safe-area padding (`viewport-fit=cover`), `touch-action: manipulation`, 44px+ hit targets, and collapsible HUD drawers (`Missions`, `Hangar`, `Upgrades`, `Log`) across iPhone, iPad, and desktop.
+
+### Milestone 2.5 — Active Escort Defense & Retro Sci-Fi Audio
+- **Active Escort Fighter Defense Animations (`public/js/pixelRenderer.js`, `public/js/app.js`)**:
+  - Connects the ambient skirmish system directly to idle fighter inventory (`fighterSquadrons.ready`).
+  - When red raiders appear, 1–3 idle escort fighters break station-keeping orbit beside the hull to intercept and strafe raiders, firing distinct cyan/green point-defense laser bolts alongside the mothership's main turrets.
+  - Raiders can explode in pixel-art blasts or be chased away, after which escorts smoothly return to hull formation. When all fighters are deployed on active missions (`0 Ready`), only the mothership's automated point-defense turrets return fire.
+- **Retro Sci-Fi Audio Engine (`public/js/sound.js`)**:
+  - Lightweight Web Audio API synthesizer (`AudioContext`, zero external audio files) generating punchy pitch-drop laser bursts (mothership & escort fire), low-pass filtered noise bursts for raider explosions/dispersal, and futuristic UI clicks for mission dispatch and loot collection.
+  - Autoplay-compliant lazy initialization/resume on first user interaction and a top-right HUD audio toggle (`🔊` / `🔇`) persisted in `localStorage`.
+

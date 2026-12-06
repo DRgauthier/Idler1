@@ -1,4 +1,4 @@
-/* global window, document, fetch, navigator, PixelSpaceRenderer */
+/* global window, document, fetch, navigator, PixelSpaceRenderer, RetroSoundEngine */
 (function bootstrapIdler1() {
   'use strict';
 
@@ -56,6 +56,7 @@
     resCores: document.getElementById('res-cores'),
     playerIdentity: document.getElementById('player-identity'),
 
+    btnToggleAudio: document.getElementById('btn-toggle-audio'),
     btnToggleDev: document.getElementById('btn-toggle-dev'),
     btnCloseDev: document.getElementById('btn-close-dev'),
     devPanel: document.getElementById('dev-panel'),
@@ -98,7 +99,9 @@
     devResetSave: document.getElementById('dev-reset-save'),
   };
 
+  const sound = typeof RetroSoundEngine === 'function' ? new RetroSoundEngine() : null;
   const renderer = new PixelSpaceRenderer(el.canvas);
+  renderer.setSoundEngine(sound);
 
   // =========================================================
   // Utility & Economy Calculations (mirrors lib/gameEngine.js)
@@ -273,6 +276,7 @@
         const unitTypes = expandUnitTypesFromRequirements(m.requirements, m.category);
         renderer.spawnSquadronReturn(m.category, m.unitCount || unitTypes.length || 2, unitTypes);
       }
+      sound?.playCollect();
       const first = recap.completedMissions[0];
       const tag =
         first.outcome === 'critical'
@@ -284,8 +288,20 @@
         recap.completedMissions.length > 1 ? ` (+${recap.completedMissions.length - 1} more)` : '';
       showToast(`${tag}: ${first.title}${extra}`);
     } else if (recap.totalFabricated > 0) {
+      sound?.playCollect();
       showToast(`Fabricated ${recap.totalFabricated} autonomous unit(s).`);
     }
+  }
+
+  function updateAudioButton() {
+    if (!el.btnToggleAudio || !sound) return;
+    const muted = sound.isMuted();
+    el.btnToggleAudio.textContent = muted ? '🔇' : '🔊';
+    el.btnToggleAudio.classList.toggle('muted', muted);
+    el.btnToggleAudio.setAttribute('aria-pressed', String(muted));
+    el.btnToggleAudio.title = muted
+      ? 'Sound Muted — Click to Unmute'
+      : 'Sound On — Click to Mute';
   }
 
   // =========================================================
@@ -352,6 +368,7 @@
         handleLiveRecapEffects(data.recap);
       }
       if (!res.ok || !data.ok) {
+        sound?.playError();
         showToast(data.error || 'Command rejected.', true);
         return null;
       }
@@ -361,6 +378,7 @@
       }
       if (data.offlineRecap) {
         showWelcomeRecap(data.offlineRecap);
+        sound?.playCollect();
         if (data.offlineRecap.completedMissions?.length > 0) {
           for (const m of data.offlineRecap.completedMissions.slice(0, 2)) {
             renderer.spawnSquadronReturn(
@@ -373,6 +391,7 @@
       }
       return data;
     } catch (err) {
+      sound?.playError();
       showToast(`Network error: ${err.message}`, true);
       return null;
     } finally {
@@ -461,7 +480,17 @@
 
     const activeSpaceMissions = (s.activeMissions || []).filter((m) => m.category === 'space').length;
     const activeGroundMissions = (s.activeMissions || []).filter((m) => m.category === 'ground').length;
-    const fighterCount = FIGHTER_IDS.reduce((acc, id) => acc + (s.fleet?.[id] || 0), 0);
+    const assigned = getAssignedCounts(s);
+    const fighterSquadrons = getGroupReadiness(s, assigned, FIGHTER_IDS);
+
+    const readyFighterTypes = [];
+    for (const id of ['lightFighter', 'reconDrone', 'heavyBomber']) {
+      const owned = s.fleet?.[id] || 0;
+      const readyForType = Math.max(0, owned - (assigned[id] || 0));
+      for (let i = 0; i < readyForType; i++) {
+        readyFighterTypes.push(id);
+      }
+    }
 
     renderer.setShipState({
       armorTier: s.mothership.armorTier,
@@ -469,7 +498,10 @@
       sensorTier: s.mothership.sensorTier,
       hangarTier: s.mothership.hangarTier,
       droneFabricators: s.fleet?.droneFabricator || 0,
-      fighterCount,
+      fighterCount: fighterSquadrons.total,
+      fighterReadyCount: fighterSquadrons.ready,
+      fighterSquadrons,
+      readyFighterTypes,
       activeSpaceMissions,
       activeGroundMissions,
     });
@@ -1162,7 +1194,9 @@
     // Canvas tap/click: sensor ping + collapse open mobile drawer
     el.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      sound?.unlock();
       renderer.triggerScanPing();
+      sound?.playScanPing();
       if (mobileMq.matches && appState.drawerOpen) {
         appState.drawerOpen = false;
         updateDrawerLayout();
@@ -1172,34 +1206,68 @@
       }
     });
 
+    if (el.btnToggleAudio && sound) {
+      el.btnToggleAudio.addEventListener('click', () => {
+        const muted = sound.toggleMute();
+        updateAudioButton();
+        if (!muted) {
+          sound.playClick();
+        }
+      });
+    }
+
     document.querySelectorAll('.desktop-tabs .tab-btn').forEach((btn) => {
-      btn.addEventListener('click', () => setActiveTab(btn.dataset.tab, false));
+      btn.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        setActiveTab(btn.dataset.tab, false);
+      });
     });
     document.querySelectorAll('.mobile-tab-btn').forEach((btn) => {
-      btn.addEventListener('click', () => setActiveTab(btn.dataset.tab, true));
+      btn.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        setActiveTab(btn.dataset.tab, true);
+      });
     });
 
     el.btnToggleDesktopHud.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playClick();
       appState.drawerOpen = !appState.drawerOpen;
       updateDrawerLayout();
     });
 
     el.btnCollapseDrawer.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playClick();
       appState.drawerOpen = false;
       updateDrawerLayout();
     });
 
     el.btnDismissWelcome.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playCollect();
       el.welcomeBanner.classList.add('hidden');
     });
 
-    el.btnToggleDev.addEventListener('click', () => toggleDevPanel());
-    el.btnCloseDev.addEventListener('click', () => toggleDevPanel(false));
+    el.btnToggleDev.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playClick();
+      toggleDevPanel();
+    });
+    el.btnCloseDev.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playClick();
+      toggleDevPanel(false);
+    });
 
     // Delegated click handler inside the HUD drawer
     el.hudDrawer.addEventListener('click', async (e) => {
       const mFilterBtn = e.target.closest('button[data-mission-filter]');
       if (mFilterBtn) {
+        sound?.unlock();
+        sound?.playClick();
         appState.missionFilter = mFilterBtn.dataset.missionFilter;
         renderMissionsPanel();
         return;
@@ -1207,6 +1275,8 @@
 
       const hFilterBtn = e.target.closest('button[data-hangar-filter]');
       if (hFilterBtn) {
+        sound?.unlock();
+        sound?.playClick();
         appState.hangarFilter = hFilterBtn.dataset.hangarFilter;
         renderHangarPanel();
         return;
@@ -1214,6 +1284,7 @@
 
       const btn = e.target.closest('button[data-action]');
       if (!btn || btn.disabled) return;
+      sound?.unlock();
 
       const action = btn.dataset.action;
       if (action === 'dispatch') {
@@ -1221,19 +1292,26 @@
         const mDef = appState.catalog?.missions?.find((m) => m.id === missionId);
         const result = await sendAction({ type: 'DISPATCH_MISSION', missionId });
         if (result && mDef) {
+          sound?.playDispatch();
           const unitTypes = expandUnitTypesFromRequirements(mDef.requirements, mDef.category);
           const count = mDef.requirements.reduce((acc, r) => acc + r.count, 0) || 2;
           renderer.spawnSquadronLaunch(mDef.category, count, unitTypes);
         }
       } else if (action === 'fabricate') {
-        await sendAction({ type: 'QUEUE_FABRICATION', unitType: btn.dataset.unitType });
+        const result = await sendAction({ type: 'QUEUE_FABRICATION', unitType: btn.dataset.unitType });
+        if (result) sound?.playDispatch();
       } else if (action === 'cancel-fab') {
-        await sendAction({ type: 'CANCEL_FABRICATION', itemId: btn.dataset.itemId });
+        const result = await sendAction({ type: 'CANCEL_FABRICATION', itemId: btn.dataset.itemId });
+        if (result) sound?.playClick();
       } else if (action === 'upgrade-ship') {
         const result = await sendAction({ type: 'UPGRADE_SHIP', module: btn.dataset.module });
-        if (result) renderer.triggerScanPing();
+        if (result) {
+          sound?.playCollect();
+          renderer.triggerScanPing();
+        }
       } else if (action === 'upgrade-tech') {
-        await sendAction({ type: 'UPGRADE_TECH', techId: btn.dataset.techId });
+        const result = await sendAction({ type: 'UPGRADE_TECH', techId: btn.dataset.techId });
+        if (result) sound?.playCollect();
       }
     });
 
@@ -1241,6 +1319,8 @@
     el.devTierPresets.addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-preset-tier]');
       if (!btn) return;
+      sound?.unlock();
+      sound?.playClick();
       const tier = Number(btn.dataset.presetTier) || 1;
       const res = await sendAction({
         type: 'DEV_SET_SHIP_TIERS',
@@ -1256,6 +1336,8 @@
     [el.devArmor, el.devHangar, el.devEngine, el.devSensor].forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!appState.state) return;
+        sound?.unlock();
+        sound?.playClick();
         const mod = btn.dataset.module;
         const nextTier = (appState.state.mothership[mod] % 4) + 1;
         const res = await sendAction(
@@ -1268,33 +1350,48 @@
 
     // Dev Sandbox: Cosmetic Skirmish & Squadron Launch/Dock previews
     el.devTriggerSkirmish.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playClick();
       const tier = renderer.triggerSkirmish();
+      const escortsOut = renderer.getActiveEscortCount();
       const label =
         tier >= 3
           ? `Tier ${tier} Wing + Enemy Frigate`
           : tier === 2
             ? 'Tier 2 Raider Wing'
             : 'Tier 1 Raider Scouts';
-      showToast(`Cosmetic Skirmish: ${label} (Zero Damage)`);
+      const defenseNote =
+        escortsOut > 0
+          ? `${escortsOut} Escort${escortsOut > 1 ? 's' : ''} Scrambled`
+          : 'Turrets Only (0 Ready)';
+      showToast(`Skirmish: ${label} · ${defenseNote}`);
     });
 
     el.devTestLaunch.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playDispatch();
       renderer.spawnSquadronLaunch('space', 3, ['reconDrone', 'lightFighter', 'heavyBomber']);
       showToast('Launched fighter squadron from hangar bays.');
     });
 
     el.devTestDock.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playCollect();
       renderer.spawnSquadronReturn('space', 3, ['reconDrone', 'lightFighter', 'heavyBomber']);
       showToast('Returning fighter drones docking into hangar bays.');
     });
 
     el.devPingScan.addEventListener('click', () => {
+      sound?.unlock();
+      sound?.playScanPing();
       renderer.triggerScanPing();
     });
 
     el.devEnvButtons.addEventListener('click', async (e) => {
       const btn = e.target.closest('button[data-env]');
       if (!btn) return;
+      sound?.unlock();
+      sound?.playClick();
       const envId = btn.dataset.env;
       renderer.setEnvironment(envId, false);
       updateSectorPill(envId);
@@ -1303,24 +1400,32 @@
 
     el.devToggleAutoCycle.addEventListener('click', async () => {
       if (!appState.state) return;
+      sound?.unlock();
+      sound?.playClick();
       const nextVal = !appState.state.environment.autoCycle;
       await sendAction({ type: 'SET_ENVIRONMENT', autoCycle: nextVal }, { toast: false });
     });
 
     el.devGrantRes.addEventListener('click', async () => {
-      await sendAction({
+      sound?.unlock();
+      const res = await sendAction({
         type: 'DEV_GRANT_RESOURCES',
         materials: 1000,
         credits: 1000,
         aiCores: 6,
       });
+      if (res) sound?.playCollect();
     });
 
     el.devSimOffline.addEventListener('click', async () => {
+      sound?.unlock();
+      sound?.playClick();
       await sendAction({ type: 'DEV_SIMULATE_OFFLINE', minutes: 15 }, { toast: false });
     });
 
     el.devResetSave.addEventListener('click', async () => {
+      sound?.unlock();
+      sound?.playClick();
       await sendAction({ type: 'DEV_RESET_SAVE' });
       el.welcomeBanner.classList.add('hidden');
     });
@@ -1359,6 +1464,8 @@
   // =========================================================
   function init() {
     appState.drawerOpen = !mobileMq.matches;
+    sound?.attachUnlockListeners();
+    updateAudioButton();
     bindEvents();
     updateDrawerLayout();
     renderer.start();

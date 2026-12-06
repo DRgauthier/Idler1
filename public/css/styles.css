@@ -288,6 +288,18 @@ button {
   color: var(--accent-cyan);
 }
 
+.audio-toggle-btn {
+  padding: 0 10px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.audio-toggle-btn.muted {
+  opacity: 0.68;
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
 /* =========================================================
    Offline Catch-Up "Welcome Back" Banner
    ========================================================= */
