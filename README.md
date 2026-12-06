@@ -68,3 +68,19 @@ Runs on `http://localhost:3002` by default (override via `PORT`). Compatible wit
   - Ambient raider spawns are paced every **90–150 seconds** instead of rapid succession, and raider wings feature increased durability and sweeping strafing patterns so skirmishes last **~12–18 seconds**.
   - When raiders enter the sector and docked fighters are available (`fighterSquadrons.ready > 0`), **2–4 available fighters** scramble directly out of the mothership's hangar bays, accelerate into dogfight strafing runs, and turn back to dock cleanly into the hangar bays once raiders are destroyed or warp out.
   - When `0` fighters are ready (all deployed on missions), only the mothership's hull point-defense cannons track and fire.
+
+### Milestone 4 — Infinite Drift, Header Prestige Trigger & Auto-Dispatch
+- **Header Prestige Trigger & Quantum Ascendancy (`public/index.html`, `public/js/app.js`, `lib/gameEngine.js`)**:
+  - Adds a stylized `⚡ ASCEND (+X CORE)` button directly in the top-left HUD row immediately to the right of the `SIG X/500 LY` pill (subtly muted while 0 Cores are pending, pulsing gently when ≥ 1 AI Core Matrix can be claimed).
+  - Accrues permanent `AI Core Matrices` (`metaCores`) from current-cycle Materials gathered and Lightyears drifted (`floor((cycleMat / 1500 + cycleLy / 500)^0.85)`), granting `+10%` permanent MAT/CRD yields and `+5%` drift speed per Meta-Core.
+  - Opens a retro **Quantum Jump Terminal** confirmation modal summarizing cycle expedition stats (LY drifted, credits earned, operations run, materials gathered), Cores to be minted, explicit reset vs persistence terms, and `INITIATE QUANTUM JUMP` / `CANCEL` controls.
+- **Infinite Continuous Signal Decryption (`lib/gameEngine.js`, `public/js/app.js`)**:
+  - Removes distance caps so `ORIGIN-PRIME: X LY` drifts indefinitely without halting or auto-resetting.
+  - Every `500 LY`, `SIG` decrypts the next undiscovered file from `data/lore/` (or rolls a deterministic repeatable **Encrypted Cache** drop with permanent stacking passive buffs + salvage once all seeded lore files are unlocked) and immediately resets to `0/500 LY`.
+- **Automated Fleet Routing (`Auto-Relaunch`)**:
+  - Adds persistent `Auto-Relaunch` toggle checkboxes to repeatable low-risk Space Operations (*Sector Perimeter Patrol*, *Asteroid Belt Mining*).
+  - Automatically re-queues and launches expeditions upon completion and loot collection whenever squadrons are docked, including efficient batched catch-up across long offline/kiosk periods.
+- **Persistence & Responsive Header Polish**:
+  - Saves `ascensionCount`, `metaCores`, and `autoRelaunch` states in `data/saves/<sanitized_email>.json` (schema `v4`, migrating `v1–v3` saves seamlessly).
+  - Top-left telemetry row (`ORIGIN-PRIME`, `SIG`, and `ASCEND`) flexes and wraps cleanly across mobile, tablet, desktop, and widescreen displays without overlapping resource chips.
+

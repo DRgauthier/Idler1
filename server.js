@@ -54,9 +54,11 @@ app.get('/api/state', resolvePlayerMiddleware, (req, res) => {
       recap &&
       (recap.elapsedMs >= 5000 ||
         recap.completedMissions.length > 0 ||
+        recap.completedMissionCount > 0 ||
         recap.totalFabricated > 0 ||
         recap.aiCoresGained > 0 ||
-        (recap.unlockedLore && recap.unlockedLore.length > 0));
+        (recap.unlockedLore && recap.unlockedLore.length > 0) ||
+        (recap.decryptedCaches && recap.decryptedCaches.length > 0));
 
     res.json({
       ok: true,
@@ -129,6 +131,7 @@ app.post('/api/action', resolvePlayerMiddleware, (req, res) => {
       serverTime: now,
       recap: result.liveRecap || null,
       offlineRecap: result.simulatedRecap || null,
+      ascensionResult: result.ascensionResult || null,
     });
   } catch (err) {
     console.error('[POST /api/action] Error:', err);

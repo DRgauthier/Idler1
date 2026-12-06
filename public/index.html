@@ -39,22 +39,45 @@
           <span id="sector-pill" class="sector-pill" title="Current Deep-Space Sector">
             Void Corridor
           </span>
-        </div>
-        <div class="homeland-track" aria-label="Journey to Homeland ORIGIN-PRIME">
-          <span class="homeland-label">ORIGIN-PRIME</span>
-          <div class="homeland-bar-bg">
-            <div id="homeland-bar-fill" class="homeland-bar-fill" style="width: 0%"></div>
-          </div>
-          <span id="homeland-distance" class="homeland-distance">12,400 LY</span>
-          <button
-            id="btn-signal-status"
-            class="signal-pill"
-            type="button"
-            title="Distance decryption progress toward next deep-space signal — Click to open Lore Archive"
+          <span
+            id="ascension-pill"
+            class="ascension-pill hidden"
+            title="Permanent Quantum Ascendancy Meta-Cores &amp; Cycle Count"
           >
-            <span class="signal-dot" aria-hidden="true"></span>
-            <span id="signal-progress-text">SIG 0/500 LY</span>
-          </button>
+            CYCLE 1 · ⚡ 0 META
+          </span>
+        </div>
+        <div class="homeland-track" aria-label="Infinite Drift &amp; Signal Decryption Telemetry">
+          <div class="homeland-meter">
+            <span class="homeland-label">ORIGIN-PRIME</span>
+            <div class="homeland-bar-bg">
+              <div id="homeland-bar-fill" class="homeland-bar-fill" style="width: 0%"></div>
+            </div>
+            <span id="homeland-distance" class="homeland-distance">0 LY</span>
+          </div>
+          <div class="hud-telemetry-pills">
+            <button
+              id="btn-signal-status"
+              class="signal-pill"
+              type="button"
+              title="Infinite signal decryption progress (loops every 500 LY) — Click to open Lore Archive"
+            >
+              <span class="signal-dot" aria-hidden="true"></span>
+              <span id="signal-progress-text">SIG 0/500 LY</span>
+            </button>
+            <button
+              id="btn-ascend"
+              class="ascend-pill"
+              type="button"
+              aria-haspopup="dialog"
+              aria-controls="ascend-modal"
+              title="Quantum Ascendancy — Initiate Quantum Jump to mint permanent AI Core Matrices"
+            >
+              <span class="ascend-icon" aria-hidden="true">⚡</span>
+              <span class="ascend-label">ASCEND</span>
+              <span id="ascend-pending-badge" class="ascend-badge">(+0 CORE)</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -385,6 +408,115 @@
           </button>
           <button id="btn-lore-ack" class="btn-primary" type="button">
             Archive Signal
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quantum Ascendancy Confirmation Terminal Modal -->
+    <div
+      id="ascend-modal"
+      class="modal-backdrop modal-backdrop-top hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ascend-modal-title"
+    >
+      <div class="retro-modal ascend-dialog">
+        <div class="ascend-scanline" aria-hidden="true"></div>
+        <div class="retro-modal-header ascend-header">
+          <div class="retro-header-titles">
+            <span class="ascend-kicker">
+              <span class="ascend-live-dot" aria-hidden="true"></span>
+              <span id="ascend-modal-cycle">QUANTUM ASCENDANCY // CYCLE #1</span>
+            </span>
+            <h2 id="ascend-modal-title" class="retro-modal-title">Quantum Jump Terminal</h2>
+          </div>
+          <button
+            id="btn-close-ascend"
+            class="btn-ghost mini-close-btn"
+            type="button"
+            aria-label="Close Quantum Jump Terminal"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="ascend-body">
+          <div class="section-kicker" style="margin-top: 0;">
+            <span>Current Expedition Telemetry</span>
+            <span id="ascend-cycle-tag">CYCLE 1</span>
+          </div>
+
+          <div class="ascend-summary-grid">
+            <div class="stat-tile">
+              <span class="stat-tile-label">Lightyears Drifted</span>
+              <span id="ascend-stat-ly" class="stat-tile-value meta-highlight-ly">0 LY</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">Credits Earned</span>
+              <span id="ascend-stat-crd" class="stat-tile-value meta-highlight-crd">0 CRD</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">Operations Run</span>
+              <span id="ascend-stat-ops" class="stat-tile-value">0 Ops</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-tile-label">Materials Gathered</span>
+              <span id="ascend-stat-mat" class="stat-tile-value meta-highlight-mat">0 MAT</span>
+            </div>
+          </div>
+
+          <div class="ascend-yield-banner">
+            <div class="ascend-yield-top">
+              <span class="ascend-yield-kicker">AI CORE MATRICES TO BE MINTED</span>
+              <span id="ascend-meta-transition" class="ascend-meta-transition">Held: 0 → 0 Meta-Cores</span>
+            </div>
+            <div class="ascend-yield-value-row">
+              <strong id="ascend-mint-amount" class="ascend-mint-amount">+0 AI CORE MATRICES</strong>
+            </div>
+            <span id="ascend-bonus-preview" class="ascend-bonus-preview">
+              Permanent Boost: +0% Yields &amp; +0% Cruise Speed
+            </span>
+            <div class="ascend-next-progress">
+              <div class="ascend-next-row">
+                <span id="ascend-next-label">Progress toward next AI Core Matrix</span>
+                <span id="ascend-next-pct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="ascend-next-bar" class="progress-fill violet" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="ascend-warning-box" role="note">
+            <div class="ascend-warning-title">⚠ QUANTUM JUMP PROTOCOL // STATE TRANSITION</div>
+            <div class="ascend-warning-cols">
+              <div class="ascend-warning-col reset-col">
+                <span class="warning-col-head">RESETS ON JUMP</span>
+                <ul>
+                  <li>Mothership Hull Upgrades (reset to T1) &amp; Fleet Firmware (MK-1)</li>
+                  <li>Raw MAT, CRD &amp; unspent AI Core Fragments</li>
+                  <li>Active Squads, Fabrication Queue &amp; Cycle Drift</li>
+                </ul>
+              </div>
+              <div class="ascend-warning-col persist-col">
+                <span class="warning-col-head">PERSISTS PERMANENTLY</span>
+                <ul>
+                  <li>Decrypted Lore Logs &amp; Encrypted Cache Archive</li>
+                  <li>All Permanent Lore &amp; Signal Passive Buffs</li>
+                  <li>AI Core Matrices (Meta-Cores), Cycle Count &amp; Auto-Relaunch</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ascend-footer">
+          <button id="btn-ascend-cancel" class="btn-secondary" type="button">
+            CANCEL
+          </button>
+          <button id="btn-ascend-confirm" class="btn-ascend-confirm" type="button" disabled>
+            ⚡ INITIATE QUANTUM JUMP
           </button>
         </div>
       </div>

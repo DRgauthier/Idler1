@@ -25,6 +25,9 @@
 
   const FIGHTER_IDS = ['reconDrone', 'lightFighter', 'heavyBomber'];
   const WALKER_IDS = ['scoutUnit', 'heavyWalker', 'infiltrationDrone'];
+  const PRESTIGE_MAT_DIVISOR = 1500;
+  const PRESTIGE_LY_DIVISOR = 500;
+  const PRESTIGE_EXPONENT = 0.85;
 
   const appState = {
     player: null,
@@ -38,6 +41,7 @@
     drawerOpen: true,
     devOpen: false,
     menuOpen: false,
+    ascendOpen: false,
     activeMenuView: 'manual',
     loreCategoryFilter: 'all',
     loreModalQueue: [],
@@ -55,10 +59,13 @@
     canvas: document.getElementById('space-canvas'),
     shipName: document.getElementById('ship-name'),
     sectorPill: document.getElementById('sector-pill'),
+    ascensionPill: document.getElementById('ascension-pill'),
     homelandBarFill: document.getElementById('homeland-bar-fill'),
     homelandDistance: document.getElementById('homeland-distance'),
     btnSignalStatus: document.getElementById('btn-signal-status'),
     signalProgressText: document.getElementById('signal-progress-text'),
+    btnAscend: document.getElementById('btn-ascend'),
+    ascendPendingBadge: document.getElementById('ascend-pending-badge'),
     resMaterials: document.getElementById('res-materials'),
     rateMaterials: document.getElementById('rate-materials'),
     resCredits: document.getElementById('res-credits'),
@@ -109,6 +116,23 @@
     loreModalBonus: document.getElementById('lore-modal-bonus'),
     btnLoreOpenArchive: document.getElementById('btn-lore-open-archive'),
     btnLoreAck: document.getElementById('btn-lore-ack'),
+
+    ascendModal: document.getElementById('ascend-modal'),
+    btnCloseAscend: document.getElementById('btn-close-ascend'),
+    ascendModalCycle: document.getElementById('ascend-modal-cycle'),
+    ascendCycleTag: document.getElementById('ascend-cycle-tag'),
+    ascendStatLy: document.getElementById('ascend-stat-ly'),
+    ascendStatCrd: document.getElementById('ascend-stat-crd'),
+    ascendStatOps: document.getElementById('ascend-stat-ops'),
+    ascendStatMat: document.getElementById('ascend-stat-mat'),
+    ascendMetaTransition: document.getElementById('ascend-meta-transition'),
+    ascendMintAmount: document.getElementById('ascend-mint-amount'),
+    ascendBonusPreview: document.getElementById('ascend-bonus-preview'),
+    ascendNextLabel: document.getElementById('ascend-next-label'),
+    ascendNextPct: document.getElementById('ascend-next-pct'),
+    ascendNextBar: document.getElementById('ascend-next-bar'),
+    btnAscendCancel: document.getElementById('btn-ascend-cancel'),
+    btnAscendConfirm: document.getElementById('btn-ascend-confirm'),
 
     toastContainer: document.getElementById('toast-container'),
 
@@ -174,7 +198,18 @@
     el.toastContainer.appendChild(node);
     window.setTimeout(() => {
       node.remove();
-    }, 2800);
+    }, 3000);
+  }
+
+  function getMetaCoreBonuses(state) {
+    const metaCores = Math.max(0, Math.floor(Number(state?.metaCores) || 0));
+    return {
+      metaCores,
+      yieldBonusPct: metaCores * 10,
+      cruiseSpeedBonusPct: metaCores * 5,
+      yieldMult: 1 + metaCores * 0.1,
+      cruiseSpeedMult: 1 + metaCores * 0.05,
+    };
   }
 
   function getFabricationSpeedMultiplier(state) {
@@ -186,28 +221,60 @@
   function getPassiveRates(state) {
     const forgeYieldMult = 1 + ((state.tech?.coreFabricationTech || 1) - 1) * 0.2;
     const loreMatMult = 1 + (Number(state.lore?.activeBonuses?.passiveMatPct) || 0) / 100;
+    const meta = getMetaCoreBonuses(state);
     const matPerSec =
       (0.2 +
         (state.fleet?.droneFabricator || 0) * 0.8 * forgeYieldMult +
         (state.mothership.armorTier - 1) * 0.3) *
-      loreMatMult;
-    const crdPerSec = 0.15 + (state.mothership.sensorTier - 1) * 0.25;
-    const lyPerHour = 20 * state.mothership.engineTier;
+      loreMatMult *
+      meta.yieldMult;
+    const crdPerSec = (0.15 + (state.mothership.sensorTier - 1) * 0.25) * meta.yieldMult;
+    const lyPerHour = 20 * state.mothership.engineTier * meta.cruiseSpeedMult;
     return { matPerSec, crdPerSec, lyPerHour };
   }
 
   function getLiveEstimate(state) {
     const elapsedSec = Math.max(0, (nowSynced() - state.lastUpdatedAt) / 1000);
     const rates = getPassiveRates(state);
+    const deltaMat = rates.matPerSec * elapsedSec;
+    const deltaCrd = rates.crdPerSec * elapsedSec;
+    const deltaLy = (rates.lyPerHour / 3600) * elapsedSec;
+
+    const baseCycleMat = Number(state.cycleStats?.materialsEarned) || 0;
+    const baseCycleCrd = Number(state.cycleStats?.creditsEarned) || 0;
+    const baseCycleLy = Number(
+      state.cycleStats?.distanceTraveledLy ?? state.mothership.distanceTraveledLy
+    ) || 0;
+    const baseSignalLy = Number(state.lore?.signalProgressLy) || 0;
+
     return {
-      materials: state.resources.materials + rates.matPerSec * elapsedSec,
-      credits: state.resources.credits + rates.crdPerSec * elapsedSec,
+      materials: state.resources.materials + deltaMat,
+      credits: state.resources.credits + deltaCrd,
       aiCores: state.resources.aiCores || 0,
-      distanceTraveledLy: Math.min(
-        state.mothership.distanceTotalLy,
-        state.mothership.distanceTraveledLy + (rates.lyPerHour / 3600) * elapsedSec
-      ),
+      distanceTraveledLy: state.mothership.distanceTraveledLy + deltaLy,
+      signalProgressLy: baseSignalLy + deltaLy,
+      cycleMaterialsEarned: baseCycleMat + deltaMat,
+      cycleCreditsEarned: baseCycleCrd + deltaCrd,
+      cycleDistanceTraveledLy: baseCycleLy + deltaLy,
       rates,
+    };
+  }
+
+  function computePendingAscensionCores(state, live = null) {
+    const est = live || getLiveEstimate(state);
+    const cycleMat = Math.max(0, Number(est.cycleMaterialsEarned) || 0);
+    const cycleLy = Math.max(0, Number(est.cycleDistanceTraveledLy) || 0);
+    const score = cycleMat / PRESTIGE_MAT_DIVISOR + cycleLy / PRESTIGE_LY_DIVISOR;
+    const pendingCores = score < 1 ? 0 : Math.floor(Math.pow(score, PRESTIGE_EXPONENT));
+    const nextTarget = Math.pow(pendingCores + 1, 1 / PRESTIGE_EXPONENT);
+    const prevTarget = pendingCores === 0 ? 0 : Math.pow(pendingCores, 1 / PRESTIGE_EXPONENT);
+    const span = Math.max(0.0001, nextTarget - prevTarget);
+    const nextCoreProgressPct = Math.max(0, Math.min(100, ((score - prevTarget) / span) * 100));
+    return {
+      pendingCores,
+      nextCoreProgressPct,
+      cycleMat,
+      cycleLy,
     };
   }
 
@@ -276,6 +343,7 @@
       mDef.category === 'space' ? state.tech?.fighterTech || 1 : state.tech?.walkerTech || 1;
     const categoryMult = 1 + (techTier - 1) * 0.2;
     const loreCreditMult = 1 + (Number(state.lore?.activeBonuses?.creditRewardPct) || 0) / 100;
+    const meta = getMetaCoreBonuses(state);
 
     const successBonus =
       (state.mothership.armorTier - 1) * 0.03 +
@@ -289,13 +357,21 @@
     return {
       durationMs,
       successPct: Math.round(successChance * 100),
-      materials: Math.round((mDef.baseRewards.materials || 0) * sensorMult * categoryMult),
+      materials: Math.round(
+        (mDef.baseRewards.materials || 0) * sensorMult * categoryMult * meta.yieldMult
+      ),
       credits: Math.round(
-        (mDef.baseRewards.credits || 0) * sensorMult * categoryMult * loreCreditMult
+        (mDef.baseRewards.credits || 0) *
+          sensorMult *
+          categoryMult *
+          loreCreditMult *
+          meta.yieldMult
       ),
       aiCores: baseCores + coreBonus,
       distanceLy: Math.round(
-        (mDef.baseRewards.distanceLy || 0) * (1 + (state.mothership.sensorTier - 1) * 0.1)
+        (mDef.baseRewards.distanceLy || 0) *
+          (1 + (state.mothership.sensorTier - 1) * 0.1) *
+          meta.cruiseSpeedMult
       ),
     };
   }
@@ -313,29 +389,57 @@
 
   function handleLiveRecapEffects(recap) {
     if (!recap) return;
+    const autoRelaunched = Array.isArray(recap.autoRelaunchedMissions)
+      ? recap.autoRelaunchedMissions
+      : [];
+
     if (Array.isArray(recap.completedMissions) && recap.completedMissions.length > 0) {
-      for (const m of recap.completedMissions) {
+      for (const m of recap.completedMissions.slice(-3)) {
         const unitTypes = expandUnitTypesFromRequirements(m.requirements, m.category);
         renderer.spawnSquadronReturn(m.category, m.unitCount || unitTypes.length || 2, unitTypes);
       }
       sound?.playCollect();
       const first = recap.completedMissions[0];
+      const totalDone = recap.completedMissionCount || recap.completedMissions.length;
       const tag =
         first.outcome === 'critical'
           ? 'Bonus Haul'
           : first.outcome === 'contested'
             ? 'Contested Recall'
             : 'Mission Complete';
-      const extra =
-        recap.completedMissions.length > 1 ? ` (+${recap.completedMissions.length - 1} more)` : '';
-      showToast(`${tag}: ${first.title}${extra}`);
+      const extra = totalDone > 1 ? ` (+${totalDone - 1} more)` : '';
+      const autoNote = autoRelaunched.length > 0 ? ' · ↻ Auto-Relaunched' : '';
+      showToast(`${tag}: ${first.title}${extra}${autoNote}`);
     } else if (recap.totalFabricated > 0) {
       sound?.playCollect();
       showToast(`Fabricated ${recap.totalFabricated} autonomous unit(s).`);
     }
 
+    if (autoRelaunched.length > 0) {
+      window.setTimeout(() => {
+        for (const launched of autoRelaunched.slice(0, 2)) {
+          const unitTypes = expandUnitTypesFromRequirements(launched.requirements, launched.category);
+          renderer.spawnSquadronLaunch(
+            launched.category,
+            launched.unitCount || unitTypes.length || 2,
+            unitTypes
+          );
+        }
+        sound?.playDispatch();
+      }, 450);
+    }
+
     if (Array.isArray(recap.unlockedLore) && recap.unlockedLore.length > 0) {
       enqueueUnlockedLore(recap.unlockedLore);
+    }
+
+    if (Array.isArray(recap.decryptedCaches) && recap.decryptedCaches.length > 0) {
+      const latest = recap.decryptedCaches[recap.decryptedCaches.length - 1];
+      const count = recap.decryptedCacheCount || recap.decryptedCaches.length;
+      renderer.triggerScanPing();
+      sound?.playSignalDecrypted();
+      const countPrefix = count > 1 ? `${count}x Encrypted Caches` : latest.title;
+      showToast(`SIGNAL CACHE: ${countPrefix} (${latest.salvageSummary}) · ${latest.bonusLabel}`);
     }
   }
 
@@ -514,12 +618,13 @@
     }
     if (recap.distanceGained >= 0.5) {
       pills.push(
-        `<span class="recap-pill"><strong class="meta-highlight-ly">-${recap.distanceGained.toFixed(1)}</strong> LY</span>`
+        `<span class="recap-pill"><strong class="meta-highlight-ly">+${recap.distanceGained.toFixed(1)}</strong> LY</span>`
       );
     }
-    if (recap.completedMissions?.length > 0) {
+    const completedTotal = recap.completedMissionCount || recap.completedMissions?.length || 0;
+    if (completedTotal > 0) {
       pills.push(
-        `<span class="recap-pill"><strong>${recap.completedMissions.length}</strong> Mission(s) Resolved</span>`
+        `<span class="recap-pill"><strong>${completedTotal}</strong> Mission(s) Resolved</span>`
       );
     }
     if (recap.totalFabricated > 0) {
@@ -530,6 +635,12 @@
     if (recap.unlockedLore?.length > 0) {
       pills.push(
         `<span class="recap-pill"><strong class="meta-highlight-core">${recap.unlockedLore.length}</strong> Signal(s) Decrypted</span>`
+      );
+    }
+    const cacheTotal = recap.decryptedCacheCount || recap.decryptedCaches?.length || 0;
+    if (cacheTotal > 0) {
+      pills.push(
+        `<span class="recap-pill"><strong class="meta-highlight-core">${cacheTotal}</strong> Encrypted Cache(s)</span>`
       );
     }
     if (pills.length === 0) {
@@ -642,7 +753,80 @@
   }
 
   // =========================================================
-  // Milestone 3: Signal Decryption Modal & System Menu Drawer
+  // Milestone 4: Quantum Ascendancy Confirmation Terminal
+  // =========================================================
+  function toggleAscendModal(forceState) {
+    const nextOpen = typeof forceState === 'boolean' ? forceState : !appState.ascendOpen;
+    appState.ascendOpen = nextOpen;
+    el.ascendModal?.classList.toggle('hidden', !appState.ascendOpen);
+    if (appState.ascendOpen) {
+      renderAscendModal();
+    }
+  }
+
+  function renderAscendModal() {
+    const s = appState.state;
+    if (!s || !el.ascendModal) return;
+
+    const live = getLiveEstimate(s);
+    const pending = computePendingAscensionCores(s, live);
+    const cycleNum = (Number(s.ascensionCount) || 0) + 1;
+    const heldMeta = Math.max(0, Math.floor(Number(s.metaCores) || 0));
+    const projectedMeta = heldMeta + pending.pendingCores;
+
+    if (el.ascendModalCycle) {
+      el.ascendModalCycle.textContent = `QUANTUM ASCENDANCY // CYCLE #${cycleNum}`;
+    }
+    if (el.ascendCycleTag) {
+      el.ascendCycleTag.textContent = `CYCLE ${cycleNum}`;
+    }
+    if (el.ascendStatLy) {
+      el.ascendStatLy.textContent = `${formatInt(live.cycleDistanceTraveledLy)} LY`;
+    }
+    if (el.ascendStatCrd) {
+      el.ascendStatCrd.textContent = `${formatInt(live.cycleCreditsEarned)} CRD`;
+    }
+    if (el.ascendStatOps) {
+      const ops = Math.floor(Number(s.cycleStats?.missionsCompleted) || 0);
+      el.ascendStatOps.textContent = `${ops.toLocaleString('en-US')} Ops`;
+    }
+    if (el.ascendStatMat) {
+      el.ascendStatMat.textContent = `${formatInt(live.cycleMaterialsEarned)} MAT`;
+    }
+    if (el.ascendMetaTransition) {
+      el.ascendMetaTransition.textContent = `Held: ${heldMeta} → ${projectedMeta} Meta-Cores`;
+    }
+    if (el.ascendMintAmount) {
+      const unitLabel = pending.pendingCores === 1 ? 'AI CORE MATRIX' : 'AI CORE MATRICES';
+      el.ascendMintAmount.textContent = `+${pending.pendingCores} ${unitLabel}`;
+    }
+    if (el.ascendBonusPreview) {
+      const newYieldPct = projectedMeta * 10;
+      const newCruisePct = projectedMeta * 5;
+      el.ascendBonusPreview.textContent =
+        pending.pendingCores > 0
+          ? `Post-Jump Permanent Boost: +${newYieldPct}% MAT/CRD Yields & +${newCruisePct}% Drift Speed`
+          : `Current Permanent Boost: +${heldMeta * 10}% Yields & +${heldMeta * 5}% Drift Speed (Mint ≥ 1 Core to Jump)`;
+    }
+    if (el.ascendNextLabel) {
+      el.ascendNextLabel.textContent =
+        pending.pendingCores === 0
+          ? 'Progress toward first AI Core Matrix (1,500 MAT or 500 LY)'
+          : `Progress toward Core #${pending.pendingCores + 1}`;
+    }
+    if (el.ascendNextPct) {
+      el.ascendNextPct.textContent = `${Math.floor(pending.nextCoreProgressPct)}%`;
+    }
+    if (el.ascendNextBar) {
+      el.ascendNextBar.style.width = `${pending.nextCoreProgressPct.toFixed(1)}%`;
+    }
+    if (el.btnAscendConfirm) {
+      el.btnAscendConfirm.disabled = pending.pendingCores < 1 || appState.actionInFlight;
+    }
+  }
+
+  // =========================================================
+  // Milestone 3/4: Infinite Signal Decryption & System Menu
   // =========================================================
   function getLoreCategoryClass(category) {
     const lower = String(category || '').toLowerCase();
@@ -653,7 +837,7 @@
     return '';
   }
 
-  function getSignalDecryptionProgress(state, liveDistanceLy) {
+  function getSignalDecryptionProgress(state, liveSignalProgressLy) {
     const lore = state?.lore || {};
     const catalog = appState.loreCatalog || appState.catalog?.lore || {
       milestoneIntervalLy: 500,
@@ -666,21 +850,21 @@
     const unlockedCount = Number(catalog.unlockedCount) || (lore.unlockedIds || []).length;
     const totalCount = Number(catalog.totalCount) || unlockedCount;
     const allUnlocked = totalCount > 0 && unlockedCount >= totalCount;
-    const claimed = Number(lore.milestonesClaimed) || 0;
-    const currentFloorLy = claimed * interval;
-    const progressInInterval = allUnlocked
-      ? interval
-      : Math.max(0, Math.min(interval, liveDistanceLy - currentFloorLy));
-    const nextThresholdLy = (claimed + 1) * interval;
-    const pct = allUnlocked ? 100 : Math.min(100, (progressInInterval / interval) * 100);
+    const rawProgress = Math.max(0, Number(liveSignalProgressLy) || 0);
+    const readyToDecrypt = rawProgress >= interval;
+    const progressInInterval = readyToDecrypt ? interval : rawProgress;
+    const pct = Math.min(100, (progressInInterval / interval) * 100);
+    const cachesDecrypted = Math.max(0, Math.floor(Number(lore.repeatableCachesDecrypted) || 0));
 
     return {
       interval,
       unlockedCount,
       totalCount,
       allUnlocked,
+      cachesDecrypted,
+      rawProgress,
+      readyToDecrypt,
       progressInInterval,
-      nextThresholdLy,
       pct,
     };
   }
@@ -825,10 +1009,11 @@
     const interval = state?.lore?.milestoneIntervalLy || 500;
     const maxSlots = state ? getMaxActiveMissions(state) : 2;
     const cap = state ? getFleetCapacity(state) : 12;
+    const meta = getMetaCoreBonuses(state);
 
     el.menuViewManual.innerHTML = `
       <div class="manual-intro">
-        <strong>ARK-09 // NOMAD Operations Field Manual</strong> — Quick-reference guide to autonomous fleet economy, squadron roles, mission risk profiles, offline catch-up, and signal decryption.
+        <strong>ARK-09 // NOMAD Operations Field Manual</strong> — Quick-reference guide to autonomous fleet economy, infinite drift &amp; signal decryption, Auto-Relaunch routing, and Quantum Ascendancy.
       </div>
 
       <div class="manual-grid">
@@ -838,49 +1023,51 @@
             <span class="card-tag space">MAT · CRD · CORE</span>
           </div>
           <ul class="manual-list">
-            <li><strong class="meta-highlight-mat">Materials (MAT):</strong> Primary fabrication alloy. Passively harvested by <strong>Drone Fabricators</strong> (+0.8 MAT/s base, scaled by AI Core Auto-Forge &amp; Lore buffs), Hull Armor tiers, and Space Operations.</li>
-            <li><strong class="meta-highlight-crd">Credits (CRD):</strong> Galactic settlement currency earned via Sensor Array trickle (+0.15/s base) and all Mission payouts (boosted by Derelict Probe signals). Spent on Hull Refits &amp; Firmware.</li>
+            <li><strong class="meta-highlight-mat">Materials (MAT):</strong> Primary fabrication alloy. Passively harvested by <strong>Drone Fabricators</strong> (+0.8 MAT/s base, scaled by AI Core Auto-Forge, Lore buffs &amp; Meta-Cores), Hull Armor tiers, and Space Operations.</li>
+            <li><strong class="meta-highlight-crd">Credits (CRD):</strong> Galactic settlement currency earned via Sensor Array trickle (+0.15/s base) and all Mission payouts (boosted by Derelict Probe signals &amp; Meta-Cores). Spent on Hull Refits &amp; Firmware.</li>
             <li><strong class="meta-highlight-core">AI Core Fragments (CORE):</strong> Rare neural shards extracted from <strong>Ground &amp; Station Infiltrations</strong> and Precursor Signal decryptions. Required for Tier 3–4 Hull Refits and Fleet Firmware.</li>
           </ul>
         </article>
 
         <article class="manual-card">
           <div class="manual-card-head">
-            <h3 class="manual-card-title">Squadron Types</h3>
+            <h3 class="manual-card-title">Squadrons &amp; Auto-Dispatch</h3>
             <span class="card-tag ground">Cap: ${cap} Units</span>
           </div>
           <ul class="manual-list">
-            <li><strong>Fighter Squadrons</strong> (<em>Recon Drone, Light Fighter, Heavy Bomber</em>): Dispatched on <strong>Space Operations</strong> for MAT, CRD &amp; LY. Ready fighters remain docked inside ARK-09's hangar bays during peaceful transit and automatically scramble (2–4 craft) to intercept incoming raider wings before returning to dock.</li>
-            <li><strong>Ground Walkers</strong> (<em>Scout Unit, Heavy Walker, Infiltration Drone</em>): Deployed on <strong>Ground &amp; Station Infiltrations</strong> to secure CRD &amp; rare AI Core Fragments.</li>
-            <li><strong>Drone Fabricators:</strong> Remain aboard ARK-09 to passively print Materials. Upgrade <strong>Hangar Bays</strong> (+8 cap/tier) to expand capacity and unlock T2 Heavy Bombers &amp; Infiltration Drones.</li>
+            <li><strong>Fighter Squadrons</strong> (<em>Recon Drone, Light Fighter, Heavy Bomber</em>): Dispatched on <strong>Space Operations</strong> for MAT, CRD &amp; LY. Ready fighters remain docked inside ARK-09's hangar bays and scramble (2–4 craft) to intercept incoming raider wings.</li>
+            <li><strong>Automated Fleet Routing:</strong> Enable <strong>Auto-Relaunch</strong> on repeatable Space Operations (<em>Sector Perimeter Patrol</em>, <em>Asteroid Belt Mining</em>) to automatically re-queue and launch expeditions whenever loot is claimed and squadrons are docked.</li>
+            <li><strong>Ground Walkers &amp; Fabricators:</strong> Walkers run Ground Infiltrations for CORE &amp; CRD; Drone Fabricators stay aboard ARK-09 printing Materials.</li>
           </ul>
         </article>
 
         <article class="manual-card">
           <div class="manual-card-head">
-            <h3 class="manual-card-title">Mission Risk % &amp; Outcomes</h3>
-            <span class="card-tag">Slots: ${maxSlots}</span>
+            <h3 class="manual-card-title">Infinite Drift &amp; Signals</h3>
+            <span class="card-tag maxed">Loop: ${interval} LY</span>
           </div>
           <ul class="manual-list">
-            <li><strong>Success Rate (50%–98%):</strong> Base rate by Risk Tier (<em>Low → High</em>), improved by <strong>Hull Armor</strong> (+3%/tier), <strong>Forward Sensors</strong> (+2%/tier), and <strong>Squadron Firmware</strong> (+2.5%/MK).</li>
-            <li><strong>Optimal Extraction:</strong> Full 100% reward payout and LY progress.</li>
-            <li><strong>Critical Haul:</strong> Precision roll yields <strong>125% MAT/CRD</strong>, <strong>+1 CORE</strong> (on core ops), and <strong>115% LY</strong>.</li>
-            <li><strong>Contested Recall:</strong> Heavy resistance returns <strong>60% salvage</strong> (50% CORE) with <strong>zero permanent unit loss</strong>.</li>
-          </ul>
-        </article>
-
-        <article class="manual-card">
-          <div class="manual-card-head">
-            <h3 class="manual-card-title">Offline Catch-Up &amp; Signals</h3>
-            <span class="card-tag maxed">7-Day Cap</span>
-          </div>
-          <ul class="manual-list">
-            <li><strong>Server-Authoritative Catch-Up:</strong> Every save stores <code>lastUpdatedAt</code>. On return, elapsed time (capped at <strong>7 days</strong>) simulates passive MAT/CRD, cruise distance, sequential fabrication, and chronological mission resolutions.</li>
-            <li><strong>Signal Decryption:</strong> Distance traveled via passive cruise (<code>20 LY/hr × Engine Tier</code>) and missions decrypts a new Lore Signal every <strong>${interval} LY</strong>, permanently stacking passive stat buffs onto your save.</li>
+            <li><strong>Infinite Continuous Drift:</strong> ARK-09 drifts endlessly along the ORIGIN-PRIME vector without halting or auto-resetting. Offline catch-up simulates up to <strong>7 days</strong> of passive income, drift, fabrication, and auto-relaunching patrols.</li>
+            <li><strong>Repeating Signal Decryption:</strong> Every <strong>${interval} LY</strong>, the signal meter decrypts the next Lore file from <code>data/lore/</code> (or rolls a repeatable <strong>Encrypted Cache</strong> once all seeded files are unlocked), applies a permanent passive buff, and resets cleanly to <code>0/${interval} LY</code>.</li>
           </ul>
           <div class="manual-formula">
-            Offline LY = (Engine Tier × 20 LY/hr) × Hours + Completed Mission LY<br />
-            Decryption Trigger = Every ${interval} LY Traveled
+            Drift Rate = (Engine Tier × 20 LY/hr) × Meta-Core Speed + Mission LY<br />
+            Signal Decryption Loop = Every ${interval} LY (Infinite)
+          </div>
+        </article>
+
+        <article class="manual-card">
+          <div class="manual-card-head">
+            <h3 class="manual-card-title">Quantum Ascendancy</h3>
+            <span class="card-tag">Meta: ${meta.metaCores}</span>
+          </div>
+          <ul class="manual-list">
+            <li><strong>Header Trigger (⚡ ASCEND):</strong> Accrues permanent <strong>AI Core Matrices (Meta-Cores)</strong> from Materials gathered and Lightyears drifted during the current cycle. Pulses when ≥ 1 Core can be claimed.</li>
+            <li><strong>Permanent Power:</strong> Each Meta-Core permanently grants <strong>+10% MAT/CRD Yields</strong> and <strong>+5% Drift Speed</strong> across all future cycles (Current: <strong>+${meta.yieldBonusPct}% Yields, +${meta.cruiseSpeedBonusPct}% Drift</strong>).</li>
+            <li><strong>Persistence:</strong> Hull tiers, firmware, raw MAT/CRD, and active squads reset on Jump; Decrypted Lore Logs, permanent lore/cache buffs, and Meta-Cores persist forever.</li>
+          </ul>
+          <div class="manual-formula">
+            Pending Cores = floor((Cycle MAT / 1500 + Cycle LY / 500)^0.85) · Slots: ${maxSlots}
           </div>
         </article>
       </div>
@@ -895,7 +1082,7 @@
     }
 
     const live = getLiveEstimate(state);
-    const sig = getSignalDecryptionProgress(state, live.distanceTraveledLy);
+    const sig = getSignalDecryptionProgress(state, live.signalProgressLy);
     const bonuses = state.lore?.activeBonuses || {};
 
     const passiveMatPct = Number(bonuses.passiveMatPct) || 0;
@@ -906,15 +1093,17 @@
     const categories = loreCatalog.categories || [];
     const entries = loreCatalog.entries || [];
 
+    const nextTargetLabel = sig.allUnlocked
+      ? `Next Encrypted Cache: <strong>${Math.floor(sig.progressInInterval)} / ${sig.interval} LY</strong>`
+      : `Next Signal: <strong>${Math.floor(sig.progressInInterval)} / ${sig.interval} LY</strong>`;
+
     let html = `
       <div class="lore-summary-panel">
         <div class="lore-summary-top">
-          <span>Decrypted Signals: <strong>${sig.unlockedCount} / ${sig.totalCount}</strong></span>
-          <span>${
-            sig.allUnlocked
-              ? '<strong>ALL REPOSITORY SIGNALS DECRYPTED</strong>'
-              : `Next Signal (${sig.nextThresholdLy.toLocaleString('en-US')} LY): <strong>${Math.floor(sig.progressInInterval)} / ${sig.interval} LY</strong>`
+          <span>Decrypted Signals: <strong>${sig.unlockedCount} / ${sig.totalCount}</strong>${
+            sig.cachesDecrypted > 0 ? ` · Caches: <strong>${sig.cachesDecrypted}</strong>` : ''
           }</span>
+          <span>${nextTargetLabel}</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill emerald" style="width: ${sig.pct.toFixed(1)}%"></div>
@@ -973,7 +1162,7 @@
                   <h4 class="lore-entry-title">[ENCRYPTED CARRIER SIGNAL]</h4>
                   <span class="card-tag">LOCKED</span>
                 </div>
-                <p class="lore-locked-text">Travel additional light-years toward ORIGIN-PRIME (every ${sig.interval} LY) to decrypt this deep-space transmission.</p>
+                <p class="lore-locked-text">Drift additional light-years along ORIGIN-PRIME (every ${sig.interval} LY) to decrypt this deep-space transmission.</p>
               </article>
             `;
           } else {
@@ -1007,12 +1196,11 @@
     if (!el.menuViewHub) return;
     const email = appState.player?.email || state?.playerEmail || 'authenticated pilot';
     const live = state ? getLiveEstimate(state) : null;
-    const remainingLy =
-      state && live
-        ? Math.ceil(Math.max(0, state.mothership.distanceTotalLy - live.distanceTraveledLy))
-        : 12400;
+    const driftedLy = state && live ? Math.floor(live.distanceTraveledLy) : 0;
     const unlocked = loreCatalog?.unlockedCount ?? (state?.lore?.unlockedIds?.length || 0);
     const total = loreCatalog?.totalCount ?? 4;
+    const cycleNum = (Number(state?.ascensionCount) || 0) + 1;
+    const metaCores = Math.max(0, Math.floor(Number(state?.metaCores) || 0));
 
     el.menuViewHub.innerHTML = `
       <div class="hub-card">
@@ -1021,7 +1209,7 @@
           <h3 class="hub-title">Return to RG Family Hub</h3>
         </div>
         <p class="hub-desc">
-          Your fleet progress is automatically committed to disk on the server. Passive Material harvesting, cruise transit toward <strong>ORIGIN-PRIME</strong>, fabrication queues, and active squadrons will continue running autonomously while you are away.
+          Your fleet progress is automatically committed to disk on the server. Passive Material harvesting, infinite drift along <strong>ORIGIN-PRIME</strong>, fabrication queues, and Auto-Relaunching squadrons will continue running autonomously while you are away.
         </p>
 
         <div class="hub-meta-grid">
@@ -1030,8 +1218,8 @@
             <span class="stat-tile-value" style="font-size: 0.78rem; word-break: break-all;">${escapeHtml(email)}</span>
           </div>
           <div class="stat-tile">
-            <span class="stat-tile-label">Journey &amp; Signals</span>
-            <span class="stat-tile-value" style="font-size: 0.84rem;">${remainingLy.toLocaleString('en-US')} LY left · ${unlocked}/${total} Lore</span>
+            <span class="stat-tile-label">Cycle #${cycleNum} &amp; Signals</span>
+            <span class="stat-tile-value" style="font-size: 0.82rem;">${driftedLy.toLocaleString('en-US')} LY · ${unlocked}/${total} Lore · ⚡ ${metaCores} Meta</span>
           </div>
         </div>
 
@@ -1060,6 +1248,9 @@
     renderUpgradesPanel();
     renderLogPanel();
     renderDevPanelState();
+    if (appState.ascendOpen) {
+      renderAscendModal();
+    }
     if (appState.menuOpen) {
       renderSystemMenuViews();
     } else if (el.badgeMenuLoreCount) {
@@ -1074,6 +1265,8 @@
     const s = appState.state;
     if (!s) return;
     const live = getLiveEstimate(s);
+    const sig = getSignalDecryptionProgress(s, live.signalProgressLy);
+    const pending = computePendingAscensionCores(s, live);
 
     el.shipName.textContent = s.mothership.name;
     el.resMaterials.textContent = formatInt(live.materials);
@@ -1082,16 +1275,31 @@
     el.rateCredits.textContent = `+${live.rates.crdPerSec.toFixed(1)}/s`;
     el.resCores.textContent = formatInt(live.aiCores);
 
-    const remainingLy = Math.max(0, s.mothership.distanceTotalLy - live.distanceTraveledLy);
-    const pct = Math.min(100, (live.distanceTraveledLy / s.mothership.distanceTotalLy) * 100);
-    el.homelandBarFill.style.width = `${pct.toFixed(2)}%`;
-    el.homelandDistance.textContent = `${Math.ceil(remainingLy).toLocaleString('en-US')} LY`;
+    if (el.ascensionPill) {
+      const ascCount = Math.max(0, Math.floor(Number(s.ascensionCount) || 0));
+      const metaCores = Math.max(0, Math.floor(Number(s.metaCores) || 0));
+      const showPill = ascCount > 0 || metaCores > 0;
+      el.ascensionPill.classList.toggle('hidden', !showPill);
+      if (showPill) {
+        el.ascensionPill.textContent = `CYCLE ${ascCount + 1} · ⚡ ${metaCores} META`;
+      }
+    }
+
+    // Infinite loop distance meter (ORIGIN-PRIME: X LY) & looping 500 LY signal bar
+    el.homelandBarFill.style.width = `${sig.pct.toFixed(2)}%`;
+    el.homelandDistance.textContent = `${Math.floor(live.distanceTraveledLy).toLocaleString('en-US')} LY`;
 
     if (el.signalProgressText) {
-      const sig = getSignalDecryptionProgress(s, live.distanceTraveledLy);
-      el.signalProgressText.textContent = sig.allUnlocked
-        ? `SIG ${sig.unlockedCount}/${sig.totalCount}`
-        : `SIG ${Math.floor(sig.progressInInterval)}/${sig.interval} LY`;
+      el.signalProgressText.textContent = `SIG ${Math.floor(sig.progressInInterval)}/${sig.interval} LY`;
+    }
+
+    if (el.btnAscend && el.ascendPendingBadge) {
+      const canClaim = pending.pendingCores >= 1;
+      el.btnAscend.classList.toggle('ready', canClaim);
+      el.ascendPendingBadge.textContent = `(+${pending.pendingCores} CORE)`;
+      el.btnAscend.title = canClaim
+        ? `Quantum Jump Ready — Click to mint +${pending.pendingCores} permanent AI Core Matri${pending.pendingCores === 1 ? 'x' : 'ces'}`
+        : `Quantum Ascendancy — ${Math.floor(pending.nextCoreProgressPct)}% toward next AI Core Matrix`;
     }
   }
 
@@ -1122,7 +1330,7 @@
       parts.push(`<span class="meta-highlight-core">+${rewards.aiCores} CORE</span>`);
     }
     if (rewards.distanceLy > 0) {
-      parts.push(`<span class="meta-highlight-ly">-${rewards.distanceLy} LY</span>`);
+      parts.push(`<span class="meta-highlight-ly">+${rewards.distanceLy} LY</span>`);
     }
     return parts.join('');
   }
@@ -1159,11 +1367,13 @@
         const remaining = Math.max(0, m.endsAt - now);
         const pct = Math.min(100, Math.max(0, ((m.durationMs - remaining) / m.durationMs) * 100));
         const riskKey = m.riskLevel || 'low';
+        const isAutoOn = Boolean(s.autoRelaunch?.[m.missionId]);
         html += `
           <article class="card active-task" data-live-mission="${escapeHtml(m.id)}">
             <div class="card-top">
               <h3 class="card-title">${escapeHtml(m.title)}</h3>
               <div class="card-badges">
+                ${isAutoOn ? '<span class="auto-active-badge" title="Auto-Relaunch enabled">↻ AUTO</span>' : ''}
                 <span class="risk-badge risk-${escapeHtml(riskKey)}">${Math.round((m.successChance || 0.9) * 100)}%</span>
                 <span class="card-tag ${escapeHtml(m.category)}">${m.category === 'space' ? 'Space Op' : 'Infiltration'}</span>
               </div>
@@ -1230,6 +1440,23 @@
       }
 
       const riskLabel = RISK_LABELS[mDef.riskLevel] || 'Low Risk';
+      const autoEligible = Boolean(mDef.autoRelaunchEligible);
+      const autoEnabled = Boolean(s.autoRelaunch?.[mDef.id]);
+      const footerLeft = autoEligible
+        ? `
+          <label class="auto-relaunch-toggle ${autoEnabled ? 'enabled' : ''}" title="Automatically re-queue and launch on completion when squadrons are docked">
+            <input
+              type="checkbox"
+              class="auto-relaunch-checkbox"
+              data-action="toggle-auto-relaunch"
+              data-mission-id="${escapeHtml(mDef.id)}"
+              ${autoEnabled ? 'checked' : ''}
+            />
+            <span>Auto-Relaunch</span>
+          </label>
+        `
+        : `<span class="meta-row">${mDef.category === 'space' ? 'Fighter Squadron Op' : 'Ground Walker Infiltration'}</span>`;
+
       html += `
         <article class="card">
           <div class="card-top">
@@ -1246,7 +1473,7 @@
             ${renderRewardsRow(preview)}
           </div>
           <div class="card-footer">
-            <span class="meta-row">${mDef.category === 'space' ? 'Fighter Squadron Op' : 'Ground Walker Infiltration'}</span>
+            ${footerLeft}
             <button
               class="btn-primary"
               type="button"
@@ -1428,8 +1655,24 @@
   function renderUpgradesPanel() {
     const s = appState.state;
     const live = getLiveEstimate(s);
+    const meta = getMetaCoreBonuses(s);
 
-    let html = `<div class="section-kicker"><span>Mothership Hull Modules</span><span>Live Visual Refits</span></div>`;
+    let html = '';
+    if (meta.metaCores > 0 || (Number(s.ascensionCount) || 0) > 0) {
+      html += `
+        <div class="meta-core-banner">
+          <div class="meta-core-banner-head">
+            <span>⚡ AI CORE MATRICES (PERMANENT)</span>
+            <span>${meta.metaCores} META-CORE${meta.metaCores === 1 ? '' : 'S'}</span>
+          </div>
+          <span class="meta-core-banner-sub">
+            Cycle #${(Number(s.ascensionCount) || 0) + 1} · +${meta.yieldBonusPct}% All MAT/CRD Yields · +${meta.cruiseSpeedBonusPct}% Drift Speed
+          </span>
+        </div>
+      `;
+    }
+
+    html += `<div class="section-kicker"><span>Mothership Hull Modules</span><span>Live Visual Refits</span></div>`;
 
     for (const modDef of Object.values(appState.catalog.shipUpgrades)) {
       const currentTier = s.mothership[modDef.id];
@@ -1616,6 +1859,9 @@
     const live = getLiveEstimate(s);
     renderTopHud();
     updateLiveAffordability(live);
+    if (appState.ascendOpen) {
+      renderAscendModal();
+    }
 
     const now = nowSynced();
     let needsServerSync = false;
@@ -1641,12 +1887,9 @@
       if (timer) timer.textContent = remaining === 0 ? 'Deploying...' : `${formatDuration(remaining)} remaining`;
     }
 
-    // Trigger immediate server decryption sync when passive transit crosses the next 500 LY milestone
-    const sig = getSignalDecryptionProgress(s, live.distanceTraveledLy);
-    if (
-      !sig.allUnlocked &&
-      Math.floor(live.distanceTraveledLy / sig.interval) > (Number(s.lore?.milestonesClaimed) || 0)
-    ) {
+    // Trigger immediate server decryption sync whenever infinite 500 LY signal loop reaches threshold
+    const sig = getSignalDecryptionProgress(s, live.signalProgressLy);
+    if (sig.readyToDecrypt) {
       needsServerSync = true;
     }
 
@@ -1740,6 +1983,54 @@
       });
     }
 
+    if (el.btnAscend) {
+      el.btnAscend.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleAscendModal(true);
+      });
+    }
+
+    if (el.btnCloseAscend) {
+      el.btnCloseAscend.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleAscendModal(false);
+      });
+    }
+
+    if (el.btnAscendCancel) {
+      el.btnAscendCancel.addEventListener('click', () => {
+        sound?.unlock();
+        sound?.playClick();
+        toggleAscendModal(false);
+      });
+    }
+
+    if (el.ascendModal) {
+      el.ascendModal.addEventListener('click', (e) => {
+        if (e.target === el.ascendModal) {
+          sound?.unlock();
+          sound?.playClick();
+          toggleAscendModal(false);
+        }
+      });
+    }
+
+    if (el.btnAscendConfirm) {
+      el.btnAscendConfirm.addEventListener('click', async () => {
+        if (el.btnAscendConfirm.disabled) return;
+        sound?.unlock();
+        const res = await sendAction({ type: 'QUANTUM_ASCEND' });
+        if (res && res.ok) {
+          sound?.playQuantumJump();
+          renderer.triggerScanPing();
+          toggleAscendModal(false);
+          el.welcomeBanner?.classList.add('hidden');
+        }
+      });
+    }
+
     if (el.systemMenuModal) {
       el.systemMenuModal.addEventListener('click', (e) => {
         if (e.target === el.systemMenuModal) {
@@ -1801,7 +2092,9 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (appState.activeLoreModal) {
+      if (appState.ascendOpen) {
+        toggleAscendModal(false);
+      } else if (appState.activeLoreModal) {
         closeLoreModal(false);
       } else if (appState.menuOpen) {
         toggleSystemMenu(false);
@@ -1854,6 +2147,24 @@
       sound?.unlock();
       sound?.playClick();
       toggleDevPanel(false);
+    });
+
+    // Delegated change handler inside the HUD drawer (Auto-Relaunch toggles)
+    el.hudDrawer.addEventListener('change', async (e) => {
+      const toggle = e.target.closest('input[data-action="toggle-auto-relaunch"]');
+      if (!toggle) return;
+      sound?.unlock();
+      sound?.playClick();
+      const missionId = toggle.dataset.missionId;
+      const enabled = Boolean(toggle.checked);
+      const res = await sendAction({
+        type: 'TOGGLE_AUTO_RELAUNCH',
+        missionId,
+        enabled,
+      });
+      if (!res) {
+        toggle.checked = !enabled;
+      }
     });
 
     // Delegated click handler inside the HUD drawer
@@ -2032,6 +2343,7 @@
       appState.activeLoreModal = null;
       appState.loreCategoryFilter = 'all';
       el.loreModal?.classList.add('hidden');
+      toggleAscendModal(false);
       await sendAction({ type: 'DEV_RESET_SAVE' });
       el.welcomeBanner.classList.add('hidden');
     });

@@ -502,6 +502,42 @@
         osc.stop(t0 + n.dur + 0.02);
       }
     }
+
+    /**
+     * Ascending quantum warp sweep when initiating a Quantum Jump prestige reset.
+     */
+    playQuantumJump() {
+      if (!this._canPlay()) return;
+
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const notes = [
+        { offset: 0, f0: 220, f1: 440, dur: 0.16, peak: 0.16 },
+        { offset: 0.11, f0: 330, f1: 660, dur: 0.18, peak: 0.17 },
+        { offset: 0.22, f0: 440, f1: 880, dur: 0.22, peak: 0.19 },
+        { offset: 0.34, f0: 660, f1: 1320, dur: 0.34, peak: 0.2 },
+      ];
+
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + n.offset;
+
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(n.f0, t0);
+        osc.frequency.exponentialRampToValueAtTime(n.f1, t0 + n.dur);
+
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.linearRampToValueAtTime(n.peak, t0 + 0.014);
+        gain.gain.exponentialRampToValueAtTime(0.0008, t0 + n.dur);
+
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+
+        osc.start(t0);
+        osc.stop(t0 + n.dur + 0.03);
+      }
+    }
   }
 
   global.RetroSoundEngine = RetroSoundEngine;
